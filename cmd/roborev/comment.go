@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/roborev/internal/daemon"
 	"go.kenn.io/roborev/internal/telemetry"
 	roborevclient "go.kenn.io/roborev/pkg/client"
+	"go.kenn.io/roborev/pkg/client/generated"
 )
 
 func commentCmd() *cobra.Command {
@@ -80,12 +81,9 @@ Examples:
 			} else {
 				// Auto-detect: try git object first, then job ID
 				// A numeric string could be either - check if it resolves as a git object first
-				if root, err := gitrepo.Root(ctx, "."); err == nil {
-					repoPath = root
-					if mainRoot, err := gitrepo.MainRoot(ctx, root); err == nil {
-						repoPath = mainRoot
-					}
-					if resolved, err := gitrepo.Resolve(ctx, root, ref); err == nil {
+				if roots, err := resolveCurrentRepoRoots(ctx); err == nil && roots.inRepo {
+					repoPath = roots.mainRepoRoot
+					if resolved, err := gitrepo.Resolve(ctx, roots.worktreeRoot, ref); err == nil {
 						sha = resolved
 					}
 				}
@@ -170,6 +168,9 @@ Examples:
 				return runCommentRebuttal(cmd, jobID, commenter, message, rebuttalOpts)
 			}
 
+			if ep.IsRemote() || jobID != 0 {
+				repoPath = ""
+			}
 			reqBody, _ := json.Marshal(daemon.AddCommentRequest{
 				JobID: jobID, SHA: sha, RepoPath: repoPath, Commenter: commenter, Comment: message,
 				ExpectedReviewUUID: expectedReviewUUID,
@@ -185,11 +186,9 @@ Examples:
 			}
 			if resp.StatusCode != http.StatusCreated {
 				body, _ := io.ReadAll(resp.Body)
-				var problem struct {
-					Detail string `json:"detail"`
-				}
-				if json.Unmarshal(body, &problem) == nil && problem.Detail != "" {
-					return fmt.Errorf("failed to add comment: %s", problem.Detail)
+				var problem generated.ErrorModel
+				if json.Unmarshal(body, &problem) == nil && problem.Detail != nil {
+					return daemonRequestError("failed to add comment", problem)
 				}
 				return fmt.Errorf("failed to add comment: %s", body)
 			}
