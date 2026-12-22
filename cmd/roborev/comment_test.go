@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/roborev/internal/storage"
+	"go.kenn.io/roborev/internal/testutil"
 )
 
 func mockCommentHandler(t *testing.T, receivedJobID *int64) http.HandlerFunc {
@@ -168,4 +169,24 @@ func TestCommentJobFlag(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCommentCheckout(t *testing.T) {
+	repo := testutil.NewGitRepo(t)
+	sha := repo.CommitFile("file", "content", "initial")
+	t.Cleanup(repo.Chdir())
+	daemonFromHandler(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/comment" {
+			return
+		}
+		var body map[string]any
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		assert.Equal(t, sha, body["sha"])
+		assert.Equal(t, repo.Root, body["repo_path"])
+		w.WriteHeader(http.StatusConflict)
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]string{"detail": "use roborev job comment --job <id>"}))
+	}))
+	cmd := commentCmd()
+	cmd.SetArgs([]string{"HEAD", "after"})
+	require.EqualError(t, cmd.Execute(), "failed to add comment: use roborev job comment --job <id>")
 }
