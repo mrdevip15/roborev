@@ -82,6 +82,9 @@ Examples:
 				// A numeric string could be either - check if it resolves as a git object first
 				if root, err := gitrepo.Root(ctx, "."); err == nil {
 					repoPath = root
+					if mainRoot, err := gitrepo.MainRoot(ctx, root); err == nil {
+						repoPath = mainRoot
+					}
 					if resolved, err := gitrepo.Resolve(ctx, root, ref); err == nil {
 						sha = resolved
 					}
