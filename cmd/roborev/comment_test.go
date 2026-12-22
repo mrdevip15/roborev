@@ -174,6 +174,7 @@ func TestCommentJobFlag(t *testing.T) {
 
 func TestCommentCheckout(t *testing.T) {
 	repo := testutil.NewGitRepo(t)
+	wantRoot := normalizeTestPath(t, repo.Root)
 	sha := repo.CommitFile("file", "content", "initial")
 	t.Cleanup(repo.Chdir())
 	daemonFromHandler(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -183,7 +184,7 @@ func TestCommentCheckout(t *testing.T) {
 		var body map[string]any
 		assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
 		assert.Equal(t, sha, body["sha"])
-		assert.Equal(t, repo.Root, body["repo_path"])
+		assert.Equal(t, wantRoot, body["repo_path"])
 		w.WriteHeader(http.StatusConflict)
 		assert.NoError(t, json.NewEncoder(w).Encode(map[string]string{"detail": "use roborev job comment --job <id>"}))
 	}))
