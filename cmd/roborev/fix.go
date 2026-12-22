@@ -1005,13 +1005,14 @@ func runFixList(
 	if err != nil {
 		return err
 	}
+	out := cmd.OutOrStdout()
 	if len(jobIDs) == 0 {
-		cmd.Println("No open jobs found.")
+		fmt.Fprintln(out, "No open jobs found.")
 		printOutsideRepoHint(ctx, cmd, roots)
 		return nil
 	}
 
-	cmd.Printf("Found %d open job(s):\n\n", len(jobIDs))
+	fmt.Fprintf(out, "Found %d open job(s):\n\n", len(jobIDs))
 
 	listAddr := getDaemonEndpoint().BaseURL()
 	for _, id := range jobIDs {
@@ -1027,33 +1028,33 @@ func runFixList(
 		}
 
 		// Format the output with all available information
-		cmd.Printf("Job #%d\n", id)
-		cmd.Printf("  Git Ref:  %s\n", gitrepo.ShortSHA(job.GitRef))
+		fmt.Fprintf(out, "Job #%d\n", id)
+		fmt.Fprintf(out, "  Git Ref:  %s\n", gitrepo.ShortSHA(job.GitRef))
 		if job.Branch != "" {
-			cmd.Printf("  Branch:   %s\n", job.Branch)
+			fmt.Fprintf(out, "  Branch:   %s\n", job.Branch)
 		}
 		if job.CommitSubject != "" {
-			cmd.Printf("  Subject:  %s\n", truncateString(job.CommitSubject, 60))
+			fmt.Fprintf(out, "  Subject:  %s\n", truncateString(job.CommitSubject, 60))
 		}
-		cmd.Printf("  Agent:    %s\n", job.Agent)
+		fmt.Fprintf(out, "  Agent:    %s\n", job.Agent)
 		if job.Model != "" {
-			cmd.Printf("  Model:    %s\n", job.Model)
+			fmt.Fprintf(out, "  Model:    %s\n", job.Model)
 		}
 		if job.FinishedAt != nil {
-			cmd.Printf("  Finished: %s\n", job.FinishedAt.Local().Format("2006-01-02 15:04:05"))
+			fmt.Fprintf(out, "  Finished: %s\n", job.FinishedAt.Local().Format("2006-01-02 15:04:05"))
 		}
 		if job.Verdict != nil && *job.Verdict != "" {
-			cmd.Printf("  Verdict:  %s\n", *job.Verdict)
+			fmt.Fprintf(out, "  Verdict:  %s\n", *job.Verdict)
 		}
 		summary := firstLine(review.Output)
 		if summary != "" {
-			cmd.Printf("  Summary:  %s\n", summary)
+			fmt.Fprintf(out, "  Summary:  %s\n", summary)
 		}
-		cmd.Println()
+		fmt.Fprintln(out)
 	}
 
-	cmd.Printf("To apply a fix: roborev fix <job_id>\n")
-	cmd.Printf("To apply all:   roborev fix\n")
+	fmt.Fprintf(out, "To apply a fix: roborev fix <job_id>\n")
+	fmt.Fprintf(out, "To apply all:   roborev fix\n")
 
 	return nil
 }

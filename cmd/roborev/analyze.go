@@ -227,10 +227,11 @@ type AnalyzeJobInfo struct {
 }
 
 func listAnalysisTypes(cmd *cobra.Command) error {
-	cmd.Println("Available analysis types:")
-	cmd.Println()
+	out := cmd.OutOrStdout()
+	fmt.Fprintln(out, "Available analysis types:")
+	fmt.Fprintln(out)
 	for _, t := range analyze.AllTypes {
-		cmd.Printf("  %-14s %s\n", t.Name, t.Description)
+		fmt.Fprintf(out, "  %-14s %s\n", t.Name, t.Description)
 	}
 	return nil
 }
@@ -246,11 +247,12 @@ func showAnalysisPrompt(cmd *cobra.Command, typeName string) error {
 		return err
 	}
 
-	cmd.Printf("# %s\n\n", analysisType.Name)
-	cmd.Printf("Description: %s\n\n", analysisType.Description)
-	cmd.Println("## Prompt Template")
-	cmd.Println()
-	cmd.Println(prompt)
+	out := cmd.OutOrStdout()
+	fmt.Fprintf(out, "# %s\n\n", analysisType.Name)
+	fmt.Fprintf(out, "Description: %s\n\n", analysisType.Description)
+	fmt.Fprintln(out, "## Prompt Template")
+	fmt.Fprintln(out)
+	fmt.Fprintln(out, prompt)
 	return nil
 }
 
