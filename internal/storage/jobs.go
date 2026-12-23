@@ -2431,6 +2431,16 @@ func WithRepoIDs(ids []int64) ListJobsOption {
 	}
 }
 
+// sharedHistorySQL matches the jobs that every checkout of a repository can use.
+const sharedHistorySQL = `j.git_ref NOT IN ('','dirty') AND j.job_type IN ('review','range','compact','synthesis')`
+
+// JobSharesHistory reports whether other checkouts of a job's repository can use it.
+func (db *DB) JobSharesHistory(ctx context.Context, id int64) (shared bool, err error) {
+	query := "SELECT EXISTS(SELECT 1 FROM review_jobs j WHERE j.id = ? AND " + sharedHistorySQL + ")"
+	err = db.QueryRowContext(ctx, query, id).Scan(&shared)
+	return shared, err
+}
+
 // WithHistoryCheckout keeps checkout-specific jobs such as dirty reviews
 // and fixes local while including committed reviews from sibling checkouts.
 func WithHistoryCheckout(id int64) ListJobsOption {
@@ -2554,8 +2564,7 @@ func buildJobFilterClause(statusFilter, repoFilter string, o listJobsOptions, en
 		if o.gitRef != "" {
 			conditions = append(conditions, refReviewSQL)
 		}
-		conditions = append(conditions, `(j.repo_id = ? OR
-			(j.git_ref NOT IN ('','dirty') AND j.job_type IN ('review','range','compact','synthesis')))`)
+		conditions = append(conditions, "(j.repo_id = ? OR ("+sharedHistorySQL+"))")
 		args = append(args, o.historyCheckout)
 	}
 

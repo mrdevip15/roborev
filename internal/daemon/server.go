@@ -1665,18 +1665,9 @@ func (s *Server) humaListJobs(
 		if !remoteAllowsJob(ctx, job) {
 			return nil, huma.Error403Forbidden("job repository denied")
 		}
-		// The job may have been reviewed in another checkout of this
-		// repository. Report the caller's; other jobs keep their own path.
 		if input.SharedHistory {
-			if remoteScoped(ctx) || len(input.Repo) != 1 || input.Repo[0] == "" {
-				return nil, huma.Error400BadRequest("shared history requires one local checkout")
-			}
-			_, ids, err := s.checkoutHistory(ctx, input.Repo[0])
-			if err != nil {
-				return nil, huma.Error500InternalServerError("resolve repository history", err)
-			}
-			if slices.Contains(ids, job.RepoID) {
-				job.RepoPath = input.Repo[0]
+			if err := s.useCallerCheckout(ctx, input, job); err != nil {
+				return nil, err
 			}
 		}
 		job.Patch = nil
@@ -1994,6 +1985,26 @@ func (s *Server) humaListJobs(
 }
 
 // checkoutHistory does not register a fresh clone or enable hooks on a read.
+// useCallerCheckout reports the caller's checkout for a job reviewed in another
+// checkout of its repository. Other jobs keep their own path.
+func (s *Server) useCallerCheckout(ctx context.Context, input *ListJobsInput, job *storage.ReviewJob) error {
+	if remoteScoped(ctx) || len(input.Repo) != 1 || input.Repo[0] == "" {
+		return huma.Error400BadRequest("shared history requires one local checkout")
+	}
+	_, ids, err := s.checkoutHistory(ctx, input.Repo[0])
+	if err != nil {
+		return huma.Error500InternalServerError("resolve repository history", err)
+	}
+	shared, err := s.db.JobSharesHistory(ctx, job.ID)
+	if err != nil {
+		return huma.Error500InternalServerError("check job history", err)
+	}
+	if shared && slices.Contains(ids, job.RepoID) {
+		job.RepoPath = input.Repo[0]
+	}
+	return nil
+}
+
 func (s *Server) checkoutHistory(ctx context.Context, path string) (int64, []int64, error) {
 	repo, err := s.db.GetRepoByPath(path)
 	if errors.Is(err, sql.ErrNoRows) {

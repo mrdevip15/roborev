@@ -4159,6 +4159,25 @@ func TestFixBatchIncompleteJob(t *testing.T) {
 	}
 }
 
+func TestFixBatchPlanOnlyIncompleteJob(t *testing.T) {
+	repo := createTestRepo(t, map[string]string{"file": "test"})
+	t.Chdir(repo.Dir)
+	verdict := "F"
+	job := storage.ReviewJob{ID: 42, Status: storage.JobStatusDone, JobType: storage.JobTypeReview, Verdict: &verdict}
+	newMockDaemonBuilder(t).WithHandler("/api/jobs", func(w http.ResponseWriter, r *http.Request) {
+		found := job
+		if r.URL.Query().Get("id") != "" {
+			found.Status = storage.JobStatusFailed
+		}
+		writeJobs(w, []storage.ReviewJob{found})
+	}).Build()
+	cmd := fixCmd()
+	cmd.SetArgs([]string{"--agent", "test", "--batch", "--plan-only", "--all-branches"})
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	require.ErrorContains(t, cmd.ExecuteContext(t.Context()), "job 42 is not complete (status: failed)")
+}
+
 func TestFixDiscoveryFailure(t *testing.T) {
 	repo := createTestRepo(t, map[string]string{"file": "test"})
 	t.Chdir(repo.Dir)

@@ -149,3 +149,26 @@ func TestFreshCloneFindsExactLegacyHistory(t *testing.T) {
 	require.NoError(t, err)
 	lookup()
 }
+
+func TestSharedHistoryKeepsCheckoutOnlyJobs(t *testing.T) {
+	server, db, _ := newTestServer(t)
+	const origin = "https://example.com/team/widgets.git"
+	clone := testutil.NewGitRepo(t)
+	clone.AddRemote("origin", origin)
+	owner, err := db.GetOrCreateRepo(t.TempDir(), origin, "remote")
+	require.NoError(t, err)
+
+	for _, opts := range []storage.EnqueueOpts{
+		{GitRef: "dirty", JobType: storage.JobTypeDirty, DiffContent: "diff"},
+		{GitRef: "analyze", JobType: storage.JobTypeTask, Prompt: "task"},
+	} {
+		t.Run(opts.JobType, func(t *testing.T) {
+			opts.RepoID, opts.Agent = owner.ID, "test"
+			job, err := db.EnqueueJob(opts)
+			require.NoError(t, err)
+			out, err := server.humaListJobs(t.Context(), &ListJobsInput{ID: job.ID, Repo: []string{clone.Root}, SharedHistory: true})
+			require.NoError(t, err)
+			assert.Equal(t, owner.RootPath, out.Body.Jobs[0].RepoPath)
+		})
+	}
+}

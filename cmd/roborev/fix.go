@@ -1450,7 +1450,7 @@ func runFixBatch(cmd *cobra.Command, jobIDs []int64, branch string, allBranches,
 			return err
 		}
 		if opts.planOnly {
-			return nil
+			return tracker.firstFailure
 		}
 	}
 }
