@@ -3842,6 +3842,26 @@ func TestRunFixWithSeenDiscoveryAbortsOnAgentLimit(t *testing.T) {
 	assert.False(seen[20], "second job must not be marked seen after abort")
 }
 
+func TestFixJobDirect_RetryReturnsCommitError(t *testing.T) {
+	repo := newTestGitRepo(t)
+	repo.Run("commit", "--allow-empty", "-m", "base")
+	commitErr := errors.New("commit rejected")
+	calls := 0
+	ag := &agent.FakeAgent{
+		NameStr: "test",
+		ReviewFn: func(_ context.Context, repoPath, _, _ string, _ io.Writer) (string, error) {
+			calls++
+			if calls == 1 {
+				return "applied fix", os.WriteFile(filepath.Join(repoPath, "dirty.txt"), []byte("fix"), 0o644)
+			}
+			return "", commitErr
+		},
+	}
+
+	_, err := fixJobDirect(t.Context(), fixJobParams{RepoRoot: repo.Dir, Agent: ag, Output: io.Discard}, "fix things")
+	require.ErrorIs(t, err, commitErr)
+}
+
 func TestFixJobDirect_RetryClassifiesAgentLimit(t *testing.T) {
 	// fixJobDirect runs the agent twice when the first call leaves
 	// uncommitted changes: once for the fix, once with commit

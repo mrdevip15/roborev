@@ -529,7 +529,7 @@ func fixJobDirect(ctx context.Context, params fixJobParams, fixPrompt string) (*
 		if params.Goal {
 			return nil, fmt.Errorf("commit goal failed: %w", retryErr)
 		}
-		fmt.Fprintf(out, "Warning: commit agent failed: %v\n", retryErr)
+		return nil, fmt.Errorf("commit agent failed: %w", retryErr)
 	}
 	if sha, ok := detectNewCommit(ctx, params.RepoRoot, headBefore); ok {
 		return &fixJobResult{CommitCreated: true, NewCommitSHA: sha, AgentOutput: agentOutput}, nil
