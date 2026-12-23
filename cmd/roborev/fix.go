@@ -1101,6 +1101,17 @@ func firstLine(s string) string {
 	return truncateString(s, 80)
 }
 
+func checkFixJobRepo(ctx context.Context, repoRoot string, job *storage.ReviewJob) error {
+	if job.RepoPath == "" || job.RepoPath == repoRoot {
+		return nil
+	}
+	// The daemon records the main checkout even when fixing in a linked worktree.
+	if mainRoot, err := gitrepo.MainRoot(ctx, repoRoot); err == nil && mainRoot == job.RepoPath {
+		return nil
+	}
+	return fmt.Errorf("job %d belongs to repository %s, not %s", job.ID, job.RepoPath, repoRoot)
+}
+
 func fixSingleJob(cmd *cobra.Command, repoRoot string, jobID int64, opts fixOptions, tracker *fixSessionTracker) error {
 	if opts.classify == nil {
 		opts.classify = agent.ClassifyLimit
@@ -1121,6 +1132,9 @@ func fixSingleJob(cmd *cobra.Command, repoRoot string, jobID int64, opts fixOpti
 		return fmt.Errorf("fetch job: %w", err)
 	}
 
+	if err := checkFixJobRepo(ctx, repoRoot, job); err != nil {
+		return err
+	}
 	if job.Status != storage.JobStatusDone {
 		return fmt.Errorf("job %d is not complete (status: %s)", jobID, job.Status)
 	}
@@ -1432,6 +1446,9 @@ func processFixBatch(ctx context.Context, cmd *cobra.Command, roots currentRepoR
 				cmd.Printf("Warning: skipping job %d: %v\n", id, err)
 			}
 			continue
+		}
+		if err := checkFixJobRepo(ctx, roots.mainRepoRoot, job); err != nil {
+			return err
 		}
 		if job.IsGoalReviewJob() {
 			return fmt.Errorf("job %d: goal reviews cannot be fixed as code", id)

@@ -4080,3 +4080,35 @@ func TestOutsideRepoEmptyHints(t *testing.T) {
 		})
 	}
 }
+
+func TestFixJobRepository(t *testing.T) {
+	repo, worktree := setupWorktree(t)
+	other := createTestRepo(t, map[string]string{"file": "other"})
+	t.Chdir(worktree)
+	for _, args := range [][]string{{"42"}, {"--batch", "42"}, {"--batch-size", "1", "42"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			var reviews atomic.Int32
+			path := other.Dir
+			newMockDaemonBuilder(t).
+				WithHandler("/api/jobs", func(w http.ResponseWriter, r *http.Request) {
+					writeJobs(w, []storage.ReviewJob{{ID: 42, RepoPath: path, Status: storage.JobStatusDone}})
+				}).
+				WithHandler("/api/review", func(w http.ResponseWriter, r *http.Request) {
+					reviews.Add(1)
+					writeJSON(w, findingsReview)
+				}).Build()
+			run := func() error {
+				cmd := fixCmd()
+				cmd.SetArgs(append([]string{"--agent", "test"}, args...))
+				cmd.SetOut(io.Discard)
+				cmd.SetErr(io.Discard)
+				return cmd.ExecuteContext(t.Context())
+			}
+			require.ErrorContains(t, run(), other.Dir)
+			assert.Zero(t, reviews.Load())
+			path = repo.Dir
+			require.NoError(t, run())
+			assert.Equal(t, int32(1), reviews.Load())
+		})
+	}
+}
