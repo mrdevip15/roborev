@@ -1465,6 +1465,19 @@ func runFixBatch(cmd *cobra.Command, jobIDs []int64, branch string, allBranches,
 	}
 }
 
+// skipFixJob records a job's failure and warns so the other jobs still run.
+// Under --plan-only it returns the failure to stop the run.
+func skipFixJob(cmd *cobra.Command, opts fixOptions, tracker *fixSessionTracker, failure error, warning string, args ...any) error {
+	if opts.planOnly {
+		return failure
+	}
+	tracker.recordFailure(failure)
+	if !opts.quiet {
+		cmd.Printf("Warning: "+warning+"\n", args...)
+	}
+	return nil
+}
+
 // processFixBatch fetches reviews for the given job IDs, splits them into
 // batches by prompt size and count, runs each batch as a single agent
 // invocation, and marks the jobs closed when done.
@@ -1482,22 +1495,17 @@ func processFixBatch(ctx context.Context, cmd *cobra.Command, roots currentRepoR
 	for i, id := range jobIDs {
 		job, err := fetchJob(ctx, batchAddr, id)
 		if err != nil {
-			if opts.planOnly || daemon.IsDaemonAccessError(err) {
+			if daemon.IsDaemonAccessError(err) {
 				return fmt.Errorf("fetch job %d: %w", id, err)
 			}
-			tracker.recordFailure(fmt.Errorf("fetch job %d: %w", id, err))
-			if !opts.quiet {
-				cmd.Printf("Warning: skipping job %d: %v\n", id, err)
+			if err := skipFixJob(cmd, opts, tracker, fmt.Errorf("fetch job %d: %w", id, err), "skipping job %d: %v", id, err); err != nil {
+				return err
 			}
 			continue
 		}
 		if err := checkFixJobRepo(ctx, batchAddr, roots.mainRepoRoot, job); err != nil {
-			if opts.planOnly {
+			if err := skipFixJob(cmd, opts, tracker, err, "%v", err); err != nil {
 				return err
-			}
-			tracker.recordFailure(err)
-			if !opts.quiet {
-				cmd.Printf("Warning: %v\n", err)
 			}
 			continue
 		}
@@ -1506,12 +1514,8 @@ func processFixBatch(ctx context.Context, cmd *cobra.Command, roots currentRepoR
 		}
 		if job.Status != storage.JobStatusDone {
 			err := fmt.Errorf("job %d is not complete (status: %s)", id, job.Status)
-			if opts.planOnly {
+			if err := skipFixJob(cmd, opts, tracker, err, "skipping job %d (status: %s)", id, job.Status); err != nil {
 				return err
-			}
-			tracker.recordFailure(err)
-			if !opts.quiet {
-				cmd.Printf("Warning: skipping job %d (status: %s)\n", id, job.Status)
 			}
 			continue
 		}
@@ -1526,12 +1530,11 @@ func processFixBatch(ctx context.Context, cmd *cobra.Command, roots currentRepoR
 		id := jobIDs[i]
 		review, err := fetchReview(ctx, batchAddr, id)
 		if err != nil {
-			if opts.planOnly || daemon.IsDaemonAccessError(err) {
+			if daemon.IsDaemonAccessError(err) {
 				return fmt.Errorf("fetch review %d: %w", id, err)
 			}
-			tracker.recordFailure(fmt.Errorf("fetch review %d: %w", id, err))
-			if !opts.quiet {
-				cmd.Printf("Warning: skipping job %d: %v\n", id, err)
+			if err := skipFixJob(cmd, opts, tracker, fmt.Errorf("fetch review %d: %w", id, err), "skipping job %d: %v", id, err); err != nil {
+				return err
 			}
 			continue
 		}
