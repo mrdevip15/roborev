@@ -432,7 +432,7 @@ func TestFetchJob(t *testing.T) {
 			defer ts.Close()
 			patchServerAddr(t, ts.URL)
 
-			job, err := fetchJob(t.Context(), ts.URL, 42)
+			job, err := fetchJob(t.Context(), ts.URL, 42, "")
 
 			if tt.wantErr {
 				require.Error(t, err, "expected error")
@@ -456,7 +456,7 @@ func TestFetchJobCanceledContextDoesNotRetryRecovery(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	_, err := fetchJob(ctx, "http://127.0.0.1:1", 42)
+	_, err := fetchJob(ctx, "http://127.0.0.1:1", 42, "")
 	require.ErrorIs(t, err, context.Canceled)
 	assert.False(t, recoveryAttempted.Load(), "unexpected daemon recovery attempt")
 }
@@ -4091,6 +4091,8 @@ func TestFixJobRepository(t *testing.T) {
 			path := other.Dir
 			newMockDaemonBuilder(t).
 				WithHandler("/api/jobs", func(w http.ResponseWriter, r *http.Request) {
+					assert.Equal(t, "true", r.URL.Query().Get("shared_history"))
+					assert.Contains(t, []string{repo.Dir, worktree}, r.URL.Query().Get("repo"))
 					writeJobs(w, []storage.ReviewJob{{ID: 42, RepoPath: path, Status: storage.JobStatusDone}})
 				}).
 				WithHandler("/api/review", func(w http.ResponseWriter, r *http.Request) {

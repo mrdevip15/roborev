@@ -1020,7 +1020,7 @@ func runFixList(
 
 	listAddr := getDaemonEndpoint().BaseURL()
 	for _, id := range jobIDs {
-		job, err := fetchJob(ctx, listAddr, id)
+		job, err := fetchJob(ctx, listAddr, id, "")
 		if err != nil {
 			fmt.Fprintf(cmd.ErrOrStderr(), "Warning: could not fetch job %d: %v\n", id, err)
 			continue
@@ -1140,7 +1140,7 @@ func fixSingleJob(cmd *cobra.Command, repoRoot string, jobID int64, opts fixOpti
 	addr := getDaemonEndpoint().BaseURL()
 
 	// Fetch the job to check status
-	job, err := fetchJob(ctx, addr, jobID)
+	job, err := fetchJob(ctx, addr, jobID, repoRoot)
 	if err != nil {
 		return fmt.Errorf("fetch job: %w", err)
 	}
@@ -1453,7 +1453,7 @@ func processFixBatch(ctx context.Context, cmd *cobra.Command, roots currentRepoR
 	// Validate every job before reading reviews or closing passing jobs.
 	jobs := make([]*storage.ReviewJob, len(jobIDs))
 	for i, id := range jobIDs {
-		job, err := fetchJob(ctx, batchAddr, id)
+		job, err := fetchJob(ctx, batchAddr, id, roots.mainRepoRoot)
 		if err != nil {
 			if daemon.IsDaemonAccessError(err) || opts.planOnly {
 				return fmt.Errorf("fetch job %d: %w", id, err)
@@ -1792,11 +1792,16 @@ func formatJobIDs(ids []int64) string {
 }
 
 // fetchJob retrieves a job from the daemon
-func fetchJob(ctx context.Context, serverAddr string, jobID int64) (*storage.ReviewJob, error) {
+func fetchJob(ctx context.Context, serverAddr string, jobID int64, repoRoot string) (*storage.ReviewJob, error) {
 	return withFixDaemonRetryContext(ctx, serverAddr, func(addr string) (*storage.ReviewJob, error) {
 		client := getDaemonHTTPClientForURL(addr, 30*time.Second)
 
-		resp, err := newDaemonAPI(addr, client).ListJobsRaw(ctx, &generated.ListJobsRequestOptions{Query: &generated.ListJobsQuery{ID: &jobID}})
+		query := generated.ListJobsQuery{ID: &jobID}
+		if repoRoot != "" {
+			query.Repo = []string{repoRoot}
+			query.SharedHistory = new(true)
+		}
+		resp, err := newDaemonAPI(addr, client).ListJobsRaw(ctx, &generated.ListJobsRequestOptions{Query: &query})
 		if err != nil {
 			return nil, err
 		}
