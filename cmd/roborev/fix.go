@@ -160,6 +160,9 @@ Examples:
 			if cmd.Flags().Changed("batch-size") && batchSize < 1 {
 				return validationErr(cmd, fmt.Errorf("--batch-size must be >= 1"))
 			}
+			if _, err := config.NormalizeMinSeverity(minSeverity); err != nil {
+				return validationErr(cmd, fmt.Errorf("--min-severity: %w", err))
+			}
 			if list {
 				roots, err := resolveCurrentRepoRoots(ctx)
 				if err != nil {
@@ -652,6 +655,7 @@ func runFixWithSeen(cmd *cobra.Command, jobIDs []int64, opts fixOptions, seen ma
 			// Keep discovery best-effort for ordinary fixes. Plan-only
 			// and Goal mode runs surface failures and stop discovery.
 			if seen != nil && !opts.planOnly && !opts.goal {
+				tracker.recordFailure(fmt.Errorf("error fixing job %d: %w", jobID, err))
 				cmd.Printf("Warning: error fixing job %d: %v\n", jobID, err)
 				seen[jobID] = true
 				continue
@@ -707,7 +711,7 @@ func runFixOpen(cmd *cobra.Command, branch string, allBranches, explicitBranch, 
 				cmd.Println("No open jobs found.")
 				printOutsideRepoHint(ctx, cmd, roots)
 			}
-			return nil
+			return tracker.firstFailure
 		}
 
 		if !opts.quiet {
@@ -1383,7 +1387,10 @@ func runFixBatch(cmd *cobra.Command, jobIDs []int64, branch string, allBranches,
 	}
 
 	if len(jobIDs) > 0 {
-		return processFixBatch(ctx, cmd, roots, jobIDs, batchSize, opts, tracker)
+		if err := processFixBatch(ctx, cmd, roots, jobIDs, batchSize, opts, tracker); err != nil {
+			return err
+		}
+		return tracker.firstFailure
 	}
 
 	seen := make(map[int64]bool)
@@ -1397,7 +1404,7 @@ func runFixBatch(cmd *cobra.Command, jobIDs []int64, branch string, allBranches,
 				cmd.Println("No open jobs found.")
 				printOutsideRepoHint(ctx, cmd, roots)
 			}
-			return nil
+			return tracker.firstFailure
 		}
 
 		if !opts.quiet {
@@ -1442,6 +1449,7 @@ func processFixBatch(ctx context.Context, cmd *cobra.Command, roots currentRepoR
 			if daemon.IsDaemonAccessError(err) || opts.planOnly {
 				return fmt.Errorf("fetch job %d: %w", id, err)
 			}
+			tracker.recordFailure(fmt.Errorf("fetch job %d: %w", id, err))
 			if !opts.quiet {
 				cmd.Printf("Warning: skipping job %d: %v\n", id, err)
 			}
@@ -1473,6 +1481,7 @@ func processFixBatch(ctx context.Context, cmd *cobra.Command, roots currentRepoR
 			if daemon.IsDaemonAccessError(err) || opts.planOnly {
 				return fmt.Errorf("fetch review %d: %w", id, err)
 			}
+			tracker.recordFailure(fmt.Errorf("fetch review %d: %w", id, err))
 			if !opts.quiet {
 				cmd.Printf("Warning: skipping job %d: %v\n", id, err)
 			}
@@ -1621,6 +1630,7 @@ func processFixBatch(ctx context.Context, cmd *cobra.Command, roots currentRepoR
 			if opts.goal {
 				return fmt.Errorf("error in batch %d: %w", i+1, err)
 			}
+			tracker.recordFailure(fmt.Errorf("error in batch %d: %w", i+1, err))
 			cmd.Printf("Warning: error in batch %d: %v\n", i+1, err)
 			continue
 		}

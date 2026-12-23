@@ -4112,3 +4112,48 @@ func TestFixJobRepository(t *testing.T) {
 		})
 	}
 }
+
+func TestFixDiscoveryFailure(t *testing.T) {
+	repo := createTestRepo(t, map[string]string{"file": "test"})
+	t.Chdir(repo.Dir)
+	verdict := "F"
+	job := storage.ReviewJob{ID: 10, Status: storage.JobStatusDone, JobType: storage.JobTypeReview, Verdict: &verdict}
+	for _, batch := range []bool{false, true} {
+		t.Run(fmt.Sprintf("batch=%t", batch), func(t *testing.T) {
+			next := job
+			next.ID = 20
+			jobs := &fixJobsAPI{pages: [][]storage.ReviewJob{{job}, {next}}}
+			newMockDaemonBuilder(t).
+				WithHandler("/api/jobs", jobs.handle).
+				WithHandler("/api/review", func(w http.ResponseWriter, r *http.Request) {
+					writeJSON(w, findingsReview)
+				}).Build()
+			calls := 0
+			a := &agent.FakeAgent{NameStr: "test", ReviewFn: func(context.Context, string, string, string, io.Writer) (string, error) {
+				calls++
+				if calls == 1 {
+					return "", errors.New("broken agent")
+				}
+				return "done", nil
+			}}
+			_, err := runWithOutput(t, repo.Dir, func(cmd *cobra.Command) error {
+				tracker := &fixSessionTracker{base: a, out: io.Discard}
+				if batch {
+					return runFixBatch(cmd, nil, "", true, false, false, 0, fixOptions{}, tracker)
+				}
+				return runFixOpen(cmd, "", true, false, false, fixOptions{}, tracker)
+			})
+			assert.Equal(t, 2, calls)
+			assert.ErrorContains(t, err, "broken agent")
+		})
+	}
+}
+
+func TestFixInvalidSeverity(t *testing.T) {
+	newMockDaemonBuilder(t).WithHandler("/api/jobs", func(w http.ResponseWriter, r *http.Request) {
+		writeJobs(w, nil)
+	}).Build()
+	cmd := fixCmd()
+	cmd.SetArgs([]string{"--min-severity", "hgih"})
+	requireExitCode(t, cmd.ExecuteContext(t.Context()), 4)
+}
