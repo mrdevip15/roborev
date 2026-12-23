@@ -654,22 +654,18 @@ func runFixWithSeen(cmd *cobra.Command, jobIDs []int64, opts fixOptions, seen ma
 				return err
 			}
 			err = fmt.Errorf("error fixing job %d: %w", jobID, err)
-			if opts.planOnly || opts.goal || daemon.IsDaemonAccessError(err) {
+			// Listed IDs stop here so the next job can't commit this one's edits.
+			if seen == nil || opts.planOnly || opts.goal || daemon.IsDaemonAccessError(err) {
 				return err
 			}
 			tracker.recordFailure(err)
-			if len(jobIDs) > 1 || seen != nil {
-				cmd.Printf("Warning: %v\n", err)
-			}
+			cmd.Printf("Warning: %v\n", err)
 		}
 		if seen != nil {
 			seen[jobID] = true
 		}
 	}
 
-	if seen == nil {
-		return tracker.firstFailure
-	}
 	return nil
 }
 
@@ -1197,8 +1193,8 @@ func fixSingleJob(cmd *cobra.Command, repoRoot string, jobID int64, opts fixOpti
 			cmd.Printf("Job %d: review passed, skipping fix\n", jobID)
 		}
 		if !opts.planOnly && !opts.goal {
-			if err := markJobClosed(ctx, addr, jobID); err != nil && !opts.quiet {
-				cmd.Printf("Warning: could not close job %d: %v\n", jobID, err)
+			if err := markJobClosed(ctx, addr, jobID); err != nil {
+				return fmt.Errorf("could not close job %d: %w", jobID, err)
 			}
 		}
 		return nil
@@ -1298,11 +1294,9 @@ func fixSingleJob(cmd *cobra.Command, repoRoot string, jobID int64, opts fixOpti
 	responseText := buildFixOutcomeResponse(
 		result, "`roborev fix` command", fixCfg.FixGuidelines,
 	)
-	recordAndCloseFixJob(
+	return recordAndCloseFixJob(
 		ctx, cmd, addr, jobID, responseText, fixCfg.FixGuidelines, opts.quiet,
 	)
-
-	return nil
 }
 
 // runFixStep runs the fix agent in p.Agent on fixPrompt, streams its output,
@@ -1550,8 +1544,8 @@ func processFixBatch(ctx context.Context, cmd *cobra.Command, roots currentRepoR
 				cmd.Printf("Skipping job %d (review passed)\n", id)
 			}
 			if !opts.planOnly && !opts.goal {
-				if err := markJobClosed(ctx, batchAddr, id); err != nil && !opts.quiet {
-					cmd.Printf("Warning: could not close job %d: %v\n", id, err)
+				if err := markJobClosed(ctx, batchAddr, id); err != nil {
+					_ = skipFixJob(cmd, opts, tracker, fmt.Errorf("could not close job %d: %w", id, err), "could not close job %d: %v", id, err)
 				}
 			}
 			continue
@@ -1702,10 +1696,9 @@ func processFixBatch(ctx context.Context, cmd *cobra.Command, roots currentRepoR
 			result, fmt.Sprintf("`roborev fix %s`", flagLabel), cfg.FixGuidelines,
 		)
 		for _, e := range batch {
-			recordAndCloseFixJob(
-				ctx, cmd, batchAddr, e.jobID, responseText,
-				cfg.FixGuidelines, opts.quiet,
-			)
+			if err := recordAndCloseFixJob(ctx, cmd, batchAddr, e.jobID, responseText, cfg.FixGuidelines, opts.quiet); err != nil {
+				_ = skipFixJob(cmd, opts, tracker, err, "%v", err) // errs only under --plan-only
+			}
 		}
 	}
 
@@ -2057,23 +2050,23 @@ func recordAndCloseFixJob(
 	responseText string,
 	fixGuidelines string,
 	quiet bool,
-) {
+) error {
 	if err := addJobResponse(ctx, serverAddr, jobID, "roborev-fix", responseText); err != nil {
 		if !quiet {
 			cmd.Printf("Warning: could not add response to job %d: %v\n", jobID, err)
 		}
 		if strings.TrimSpace(fixGuidelines) != "" {
-			return
+			return fmt.Errorf("could not add response to job %d, left open: %w", jobID, err)
 		}
 	}
 
 	if err := markJobClosed(ctx, serverAddr, jobID); err != nil {
-		if !quiet {
-			cmd.Printf("Warning: could not close job %d: %v\n", jobID, err)
-		}
-	} else if !quiet {
+		return fmt.Errorf("could not close job %d: %w", jobID, err)
+	}
+	if !quiet {
 		cmd.Printf("Job %d closed\n", jobID)
 	}
+	return nil
 }
 
 // addJobResponse adds a response/comment to a job

@@ -2918,7 +2918,7 @@ func setupFixErrorMockDaemon(t *testing.T, processedJobs *[]int64, mu *sync.Mute
 		Build()
 }
 
-func TestRunFixWithSeenExplicitContinuesOnError(t *testing.T) {
+func TestRunFixWithSeenExplicitAbortsOnError(t *testing.T) {
 	// Explicit job IDs (seen == nil): failure should return an error
 	// so the CLI exits non-zero for scripting/CI reliability.
 	repo := createTestRepo(t, map[string]string{"f.txt": "x"})
@@ -2937,11 +2937,11 @@ func TestRunFixWithSeenExplicitContinuesOnError(t *testing.T) {
 	require.Error(t, err, "expected error for explicit job IDs")
 	assert.Contains(t, err.Error(), "error fixing job 20")
 
-	// Report the failure after attempting the remaining jobs.
+	// Job 30 should NOT be processed (abort on explicit failure)
 	mu.Lock()
 	jobs := processedJobs
 	mu.Unlock()
-	assert.Contains(t, jobs, int64(30))
+	assert.False(t, slices.Contains(jobs, int64(30)))
 }
 
 func TestRunFixWithSeenDiscoveryContinuesOnError(t *testing.T) {
@@ -4334,5 +4334,57 @@ func TestFixFromSecondClone(t *testing.T) {
 			require.NoError(t, err)
 			assert.True(t, review.Closed)
 		})
+	}
+}
+
+func TestFixLeftOpenReviewFails(t *testing.T) {
+	repo := createTestRepo(t, map[string]string{"file": "test"})
+	t.Chdir(repo.Dir)
+	for _, tc := range []struct{ name, output, failing, guidelines, want string }{
+		{"passing close", "No issues found.", "/api/review/close", "", "could not close job 42"},
+		{"fixed close", "findings", "/api/review/close", "", "could not close job 42"},
+		{"comment under guidelines", "findings", "/api/comment", `fix_guidelines = "Verify first"`, "could not add response to job 42"},
+	} {
+		for _, batch := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s batch=%t", tc.name, batch), func(t *testing.T) {
+				var attempts atomic.Int32
+				handle := func(path string, body any) http.HandlerFunc {
+					return func(w http.ResponseWriter, _ *http.Request) {
+						if path == tc.failing {
+							attempts.Add(1)
+							http.Error(w, "unavailable", http.StatusInternalServerError)
+							return
+						}
+						writeJSON(w, body)
+					}
+				}
+				newMockDaemonBuilder(t).
+					WithHandler("/api/jobs", (&fixJobsAPI{}).handle).
+					WithHandler("/api/review", handle("/api/review", storage.Review{VerdictBool: testutil.ReviewFixtureVerdict(tc.output), Output: tc.output})).
+					WithHandler("/api/comments", handle("/api/comments", map[string]any{})).
+					WithHandler("/api/comment", handle("/api/comment", map[string]any{})).
+					WithHandler("/api/review/close", handle("/api/review/close", map[string]any{})).
+					Build()
+				// Set after Build, which points the data directory elsewhere.
+				dataDir := t.TempDir()
+				t.Setenv("ROBOREV_DATA_DIR", dataDir)
+				require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte(tc.guidelines), 0o600))
+				args := []string{"--agent", "test", "42"}
+				if batch {
+					args = append(args, "43", "--batch")
+				}
+				cmd := fixCmd()
+				cmd.SetArgs(args)
+				cmd.SetOut(io.Discard)
+				cmd.SetErr(io.Discard)
+				require.ErrorContains(t, cmd.ExecuteContext(t.Context()), tc.want)
+				// A batch still tries to close the other job.
+				want := int32(1)
+				if batch {
+					want = 2
+				}
+				assert.Equal(t, want, attempts.Load())
+			})
+		}
 	}
 }
