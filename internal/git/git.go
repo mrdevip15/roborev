@@ -1631,8 +1631,9 @@ func GetRangeDiffCtx(
 
 // GetDirtyFilesChanged returns changed file names for staged, unstaged, and
 // untracked working-tree changes before review diff exclusions are applied.
-func GetDirtyFilesChanged(repoPath string) ([]string, error) {
-	cmd := newGitCmd("status", "--porcelain=v1", "-z", "-uall")
+func GetDirtyFilesChanged(repoPath string, pathspec ...string) ([]string, error) {
+	args := []string{"status", "--porcelain=v1", "-z", "-uall", "--"}
+	cmd := newGitCmd(append(args, pathspec...)...)
 	cmd.Dir = repoPath
 
 	out, err := gitOutput(cmd)
