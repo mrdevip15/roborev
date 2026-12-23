@@ -4104,7 +4104,7 @@ func TestFixJobRepository(t *testing.T) {
 						return
 					}
 					assert.Equal(t, "true", q.Get("shared_history"))
-					assert.Contains(t, []string{repo.Dir, worktree}, q.Get("repo"))
+					assert.True(t, sameDir(repo.Dir, q.Get("repo")) || sameDir(worktree, q.Get("repo")), "unexpected repository %q", q.Get("repo"))
 					assert.Equal(t, "abc123", q.Get("search"))
 					assert.Equal(t, "0", q.Get("limit"))
 					writeJobs(w, nil)
@@ -4137,6 +4137,27 @@ func TestFixBareSiblingWorktrees(t *testing.T) {
 		repo.Run("-C", bare, "worktree", "add", "--detach", dir)
 	}
 	require.True(t, sharesFixRepo(first, second))
+}
+
+func TestFixQuietBatchNamesOtherRepoAfterFailure(t *testing.T) {
+	repo := createTestRepo(t, map[string]string{"file": "test"})
+	other := createTestRepo(t, map[string]string{"file": "other"})
+	t.Chdir(repo.Dir)
+	newMockDaemonBuilder(t).
+		WithHandler("/api/jobs", func(w http.ResponseWriter, r *http.Request) {
+			job := storage.ReviewJob{ID: 41, Status: storage.JobStatusFailed}
+			if r.URL.Query().Get("id") == "42" {
+				job = storage.ReviewJob{ID: 42, Status: storage.JobStatusDone, RepoPath: other.Dir}
+			}
+			writeJobs(w, []storage.ReviewJob{job})
+		}).Build()
+	cmd := fixCmd()
+	var out strings.Builder
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetArgs([]string{"--agent", "test", "--batch", "--quiet", "41", "42"})
+	require.ErrorContains(t, cmd.ExecuteContext(t.Context()), "job 41 is not complete")
+	assert.Contains(t, out.String(), other.Dir)
 }
 
 func TestFixBatchIncompleteJob(t *testing.T) {

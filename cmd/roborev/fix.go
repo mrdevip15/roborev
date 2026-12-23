@@ -1473,9 +1473,7 @@ func skipFixJob(cmd *cobra.Command, opts fixOptions, tracker *fixSessionTracker,
 		return failure
 	}
 	tracker.recordFailure(failure)
-	if !opts.quiet {
-		cmd.Printf("Warning: "+warning+"\n", args...)
-	}
+	cmd.Printf("Warning: "+warning+"\n", args...)
 	return nil
 }
 
