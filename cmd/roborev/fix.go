@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -1105,12 +1106,20 @@ func firstLine(s string) string {
 	return truncateString(s, 80)
 }
 
-func checkFixJobRepo(ctx context.Context, repoRoot string, job *storage.ReviewJob) error {
-	if job.RepoPath == "" || job.RepoPath == repoRoot {
+func checkFixJobRepo(repoRoot string, job *storage.ReviewJob) error {
+	if job.RepoPath == "" {
 		return nil
 	}
-	// The daemon records the main checkout even when fixing in a linked worktree.
-	if mainRoot, err := gitrepo.MainRoot(ctx, repoRoot); err == nil && mainRoot == job.RepoPath {
+	commonDir := func(path string) (os.FileInfo, error) {
+		dir, err := git.ResolveGitCommonDir(path)
+		if err != nil {
+			return nil, err
+		}
+		return os.Stat(dir)
+	}
+	current, currentErr := commonDir(repoRoot)
+	stored, storedErr := commonDir(job.RepoPath)
+	if currentErr == nil && storedErr == nil && os.SameFile(current, stored) {
 		return nil
 	}
 	return fmt.Errorf("job %d belongs to repository %s, not %s", job.ID, job.RepoPath, repoRoot)
@@ -1136,7 +1145,7 @@ func fixSingleJob(cmd *cobra.Command, repoRoot string, jobID int64, opts fixOpti
 		return fmt.Errorf("fetch job: %w", err)
 	}
 
-	if err := checkFixJobRepo(ctx, repoRoot, job); err != nil {
+	if err := checkFixJobRepo(repoRoot, job); err != nil {
 		return err
 	}
 	if job.Status != storage.JobStatusDone {
@@ -1455,13 +1464,14 @@ func processFixBatch(ctx context.Context, cmd *cobra.Command, roots currentRepoR
 			}
 			continue
 		}
-		if err := checkFixJobRepo(ctx, roots.mainRepoRoot, job); err != nil {
+		if err := checkFixJobRepo(roots.mainRepoRoot, job); err != nil {
 			return err
 		}
 		if job.IsGoalReviewJob() {
 			return fmt.Errorf("job %d: goal reviews cannot be fixed as code", id)
 		}
 		if job.Status != storage.JobStatusDone {
+			tracker.recordFailure(fmt.Errorf("job %d is not complete (status: %s)", id, job.Status))
 			if !opts.quiet {
 				cmd.Printf("Warning: skipping job %d (status: %s)\n", id, job.Status)
 			}

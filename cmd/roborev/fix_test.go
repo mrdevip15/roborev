@@ -4106,9 +4106,47 @@ func TestFixJobRepository(t *testing.T) {
 			}
 			require.ErrorContains(t, run(), other.Dir)
 			assert.Zero(t, reviews.Load())
-			path = repo.Dir
+			path = filepath.ToSlash(repo.Dir)
 			require.NoError(t, run())
 			assert.Equal(t, int32(1), reviews.Load())
+		})
+	}
+}
+
+func TestFixBareSiblingWorktrees(t *testing.T) {
+	repo := createTestRepo(t, map[string]string{"file": "test"})
+	bare, first, second := t.TempDir(), t.TempDir(), t.TempDir()
+	repo.Run("clone", "--bare", repo.Dir, bare)
+	for _, dir := range []string{first, second} {
+		repo.Run("-C", bare, "worktree", "add", "--detach", dir)
+	}
+	require.NoError(t, checkFixJobRepo(first, &storage.ReviewJob{RepoPath: second}))
+}
+
+func TestFixBatchIncompleteJob(t *testing.T) {
+	repo := createTestRepo(t, map[string]string{"file": "test"})
+	t.Chdir(repo.Dir)
+	for _, ids := range [][]string{{"42"}, {"42", "43"}} {
+		t.Run(strings.Join(ids, " "), func(t *testing.T) {
+			var reviews atomic.Int32
+			newMockDaemonBuilder(t).
+				WithHandler("/api/jobs", func(w http.ResponseWriter, r *http.Request) {
+					job := storage.ReviewJob{ID: 42, Status: storage.JobStatusFailed}
+					if r.URL.Query().Get("id") == "43" {
+						job = storage.ReviewJob{ID: 43, Status: storage.JobStatusDone}
+					}
+					writeJobs(w, []storage.ReviewJob{job})
+				}).
+				WithHandler("/api/review", func(w http.ResponseWriter, r *http.Request) {
+					reviews.Add(1)
+					writeJSON(w, findingsReview)
+				}).Build()
+			cmd := fixCmd()
+			cmd.SetArgs(append([]string{"--agent", "test", "--batch"}, ids...))
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(io.Discard)
+			require.ErrorContains(t, cmd.ExecuteContext(t.Context()), "job 42 is not complete (status: failed)")
+			assert.Equal(t, len(ids)-1, int(reviews.Load()))
 		})
 	}
 }
