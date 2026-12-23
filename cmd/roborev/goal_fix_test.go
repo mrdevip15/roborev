@@ -42,7 +42,7 @@ func TestFixSingleGoalReviewRejected(t *testing.T) {
 	assert.Zero(t, reviews.Load(), "reject intent reviews before entering the code-fix flow")
 }
 
-func TestFixBatchRejectsGoalReviewsBeforeProcessing(t *testing.T) {
+func TestFixBatchSkipsGoalReviews(t *testing.T) {
 	for _, verdict := range []string{"P", "F"} {
 		for _, tc := range []struct {
 			name string
@@ -89,12 +89,13 @@ func TestFixBatchRejectsGoalReviewsBeforeProcessing(t *testing.T) {
 				cmd, _ := newTestCmd(t)
 				tester := agent.NewTestAgent()
 				roots := currentRepoRoots{worktreeRoot: repo.Dir, mainRepoRoot: repo.Dir}
+				tracker := &fixSessionTracker{base: tester, out: io.Discard}
 				err := processFixBatch(t.Context(), cmd, roots, tc.ids, 0,
-					fixOptions{agentName: "test", quiet: true},
-					&fixSessionTracker{base: tester, out: io.Discard})
-				require.ErrorContains(t, err, "goal reviews cannot be fixed as code")
-				assert.Zero(reviews.Load())
-				assert.Zero(mutations.Load())
+					fixOptions{agentName: "test", quiet: true}, tracker)
+				require.NoError(t, err)
+				require.ErrorContains(t, tracker.firstFailure, "goal reviews cannot be fixed as code")
+				assert.Equal(int64(len(tc.ids)-1), reviews.Load())
+				assert.Equal(int64(len(tc.ids)-1), mutations.Load())
 				assert.Empty(tester.Calls())
 			})
 		}

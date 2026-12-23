@@ -1466,6 +1466,17 @@ func runFixBatch(cmd *cobra.Command, jobIDs []int64, branch string, allBranches,
 	}
 }
 
+// checkBatchFixJob reports why a batch cannot fix this job.
+func checkBatchFixJob(ctx context.Context, addr, repoRoot string, job *storage.ReviewJob) error {
+	if err := checkFixJobRepo(ctx, addr, repoRoot, job); err != nil {
+		return err
+	}
+	if job.IsGoalReviewJob() {
+		return fmt.Errorf("job %d: goal reviews cannot be fixed as code", job.ID)
+	}
+	return nil
+}
+
 // skipFixJob records a job's failure and warns so the other jobs still run.
 // Under --plan-only it returns the failure to stop the run.
 func skipFixJob(cmd *cobra.Command, opts fixOptions, tracker *fixSessionTracker, failure error, warning string, args ...any) error {
@@ -1502,14 +1513,11 @@ func processFixBatch(ctx context.Context, cmd *cobra.Command, roots currentRepoR
 			}
 			continue
 		}
-		if err := checkFixJobRepo(ctx, batchAddr, roots.mainRepoRoot, job); err != nil {
+		if err := checkBatchFixJob(ctx, batchAddr, roots.mainRepoRoot, job); err != nil {
 			if err := skipFixJob(cmd, opts, tracker, err, "%v", err); err != nil {
 				return err
 			}
 			continue
-		}
-		if job.IsGoalReviewJob() {
-			return fmt.Errorf("job %d: goal reviews cannot be fixed as code", id)
 		}
 		if job.Status != storage.JobStatusDone {
 			err := fmt.Errorf("job %d is not complete (status: %s)", id, job.Status)
