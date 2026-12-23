@@ -1665,24 +1665,17 @@ func (s *Server) humaListJobs(
 		if !remoteAllowsJob(ctx, job) {
 			return nil, huma.Error403Forbidden("job repository denied")
 		}
-		// A synced job may have no checkout. Resolve only placeholders;
-		// a real checkout must keep its own path even across clones.
+		// The job may have been reviewed in another checkout of this
+		// repository. Report the caller's; other jobs keep their own path.
 		if input.SharedHistory {
 			if remoteScoped(ctx) || len(input.Repo) != 1 || input.Repo[0] == "" {
 				return nil, huma.Error400BadRequest("shared history requires one local checkout")
 			}
-			owner, err := s.db.GetRepoByID(job.RepoID)
+			_, ids, err := s.checkoutHistory(ctx, input.Repo[0])
 			if err != nil {
-				return nil, huma.Error500InternalServerError("resolve job repository", err)
+				return nil, huma.Error500InternalServerError("resolve repository history", err)
 			}
-			if owner.IsSyncPlaceholder() {
-				_, ids, err := s.checkoutHistory(ctx, input.Repo[0])
-				if err != nil {
-					return nil, huma.Error500InternalServerError("resolve repository history", err)
-				}
-				if !slices.Contains(ids, job.RepoID) {
-					return nil, huma.Error400BadRequest(fmt.Sprintf("job %d belongs to repository %s, not %s", job.ID, job.RepoPath, input.Repo[0]))
-				}
+			if slices.Contains(ids, job.RepoID) {
 				job.RepoPath = input.Repo[0]
 			}
 		}

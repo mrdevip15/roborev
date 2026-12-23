@@ -161,8 +161,8 @@ Examples:
 			if cmd.Flags().Changed("batch-size") && batchSize < 1 {
 				return validationErr(cmd, fmt.Errorf("--batch-size must be >= 1"))
 			}
-			if _, err := config.NormalizeMinSeverity(minSeverity); err != nil {
-				return validationErr(cmd, fmt.Errorf("--min-severity: %w", err))
+			if err := validateFixLevels(cmd, minSeverity, reasoning); err != nil {
+				return err
 			}
 			if list {
 				roots, err := resolveCurrentRepoRoots(ctx)
@@ -1106,23 +1106,40 @@ func firstLine(s string) string {
 	return truncateString(s, 80)
 }
 
+func validateFixLevels(cmd *cobra.Command, minSeverity, reasoning string) error {
+	if _, err := config.NormalizeMinSeverity(minSeverity); err != nil {
+		return validationErr(cmd, fmt.Errorf("--min-severity: %w", err))
+	}
+	if _, err := config.NormalizeReasoning(reasoning); err != nil {
+		return validationErr(cmd, fmt.Errorf("--reasoning: %w", err))
+	}
+	return nil
+}
+
 func checkFixJobRepo(repoRoot string, job *storage.ReviewJob) error {
-	if job.RepoPath == "" {
-		return nil
-	}
-	commonDir := func(path string) (os.FileInfo, error) {
-		dir, err := git.ResolveGitCommonDir(path)
-		if err != nil {
-			return nil, err
-		}
-		return os.Stat(dir)
-	}
-	current, currentErr := commonDir(repoRoot)
-	stored, storedErr := commonDir(job.RepoPath)
-	if currentErr == nil && storedErr == nil && os.SameFile(current, stored) {
+	if job.RepoPath == "" || sharesFixRepo(repoRoot, job.RepoPath) {
 		return nil
 	}
 	return fmt.Errorf("job %d belongs to repository %s, not %s", job.ID, job.RepoPath, repoRoot)
+}
+
+// sharesFixRepo reports whether path is a checkout of repoRoot's repository.
+// Git searches upward, so path must also be its own checkout root: a nested
+// checkout that lost its .git would otherwise pass as the enclosing repository.
+func sharesFixRepo(repoRoot, path string) bool {
+	root, err := git.GetRepoRoot(path)
+	if err != nil || !sameDir(root, path) {
+		return false
+	}
+	current, currentErr := git.ResolveGitCommonDir(repoRoot)
+	stored, storedErr := git.ResolveGitCommonDir(path)
+	return currentErr == nil && storedErr == nil && sameDir(current, stored)
+}
+
+func sameDir(a, b string) bool {
+	first, firstErr := os.Stat(a)
+	second, secondErr := os.Stat(b)
+	return firstErr == nil && secondErr == nil && os.SameFile(first, second)
 }
 
 func fixSingleJob(cmd *cobra.Command, repoRoot string, jobID int64, opts fixOptions, tracker *fixSessionTracker) error {

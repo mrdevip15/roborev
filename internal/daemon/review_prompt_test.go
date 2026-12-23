@@ -75,7 +75,7 @@ func TestSharedRepositoryHistory(t *testing.T) {
 	lookup(fresh.Root, first.ID)
 	byCheckout, err := server.humaListJobs(ctx, &ListJobsInput{ID: first.ID, Repo: []string{fresh.Root}, SharedHistory: true})
 	require.NoError(t, err)
-	assert.Equal(t, a.RootPath, byCheckout.Body.Jobs[0].RepoPath)
+	assert.Equal(t, fresh.Root, byCheckout.Body.Jobs[0].RepoPath)
 	b, err := db.GetOrCreateRepo(fresh.Root, "git@example.com:team/widgets.git", "remote")
 	require.NoError(t, err)
 	_, duplicate, err := db.EnqueuePostCommitJob(ctx, storage.EnqueueOpts{RepoID: b.ID, GitRef: sha, JobType: storage.JobTypeReview, Agent: "test"})
@@ -120,8 +120,9 @@ func TestFreshCloneFindsExactLegacyHistory(t *testing.T) {
 	require.NoError(t, err)
 	testutil.CreateCompletedReview(t, db, explicit.ID, sha, "test", "explicit identity")
 
-	_, err = server.humaListJobs(ctx, &ListJobsInput{ID: want.ID, Repo: []string{testutil.NewGitRepo(t).Root}, SharedHistory: true})
-	require.ErrorContains(t, err, origin)
+	unrelated, err := server.humaListJobs(ctx, &ListJobsInput{ID: want.ID, Repo: []string{testutil.NewGitRepo(t).Root}, SharedHistory: true})
+	require.NoError(t, err)
+	assert.Equal(t, origin, unrelated.Body.Jobs[0].RepoPath)
 	lookup := func() {
 		byID, err := server.humaListJobs(ctx, &ListJobsInput{ID: want.ID, Repo: []string{fresh.Root}, SharedHistory: true})
 		require.NoError(t, err)

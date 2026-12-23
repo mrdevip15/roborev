@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -4055,14 +4056,19 @@ func TestOutsideRepoEmptyHints(t *testing.T) {
 				opts := fixOptions{quiet: tc.state == "quiet"}
 				switch tc.mode {
 				case "open":
-					return runFixOpen(cmd, "", true, false, false, opts, nil)
+					return runFixOpen(cmd, "", true, false, false, opts, &fixSessionTracker{})
 				case "batch":
-					return runFixBatch(cmd, nil, "", true, false, false, 5, opts, nil)
+					return runFixBatch(cmd, nil, "", true, false, false, 5, opts, &fixSessionTracker{})
 				default:
 					return runCompact(cmd, compactOptions{allBranches: true, quiet: opts.quiet})
 				}
 			})
-			require.NoError(t, err)
+			if tc.state == "later" {
+				// The job found on the first pass cannot be fetched.
+				require.ErrorContains(t, err, "job 1 not found")
+			} else {
+				require.NoError(t, err)
+			}
 			want, wantCalls := "", int32(2)
 			switch tc.state {
 			case "singular":
@@ -4189,11 +4195,61 @@ func TestFixDiscoveryFailure(t *testing.T) {
 	}
 }
 
-func TestFixInvalidSeverity(t *testing.T) {
+func TestFixInvalidLevelFlags(t *testing.T) {
 	newMockDaemonBuilder(t).WithHandler("/api/jobs", func(w http.ResponseWriter, r *http.Request) {
 		writeJobs(w, nil)
 	}).Build()
-	cmd := fixCmd()
-	cmd.SetArgs([]string{"--min-severity", "hgih"})
-	requireExitCode(t, cmd.ExecuteContext(t.Context()), 4)
+	for _, flag := range []string{"--min-severity", "--reasoning"} {
+		t.Run(flag, func(t *testing.T) {
+			cmd := fixCmd()
+			cmd.SetArgs([]string{flag, "hgih"})
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(io.Discard)
+			requireExitCode(t, cmd.ExecuteContext(t.Context()), 4)
+		})
+	}
+}
+
+func TestFixNestedCheckoutWithoutGit(t *testing.T) {
+	repo := createTestRepo(t, map[string]string{"nested/file": "test"})
+	nested := filepath.Join(repo.Dir, "nested")
+	require.ErrorContains(t, checkFixJobRepo(repo.Dir, &storage.ReviewJob{RepoPath: nested}), nested)
+}
+
+func TestFixFromSecondClone(t *testing.T) {
+	const origin = "https://example.com/team/widgets.git"
+	first := createTestRepo(t, map[string]string{"file": "test"})
+	first.Run("remote", "add", "origin", origin)
+	second := t.TempDir()
+	first.Run("clone", first.Dir, second)
+	first.Run("-C", second, "remote", "set-url", "origin", origin)
+
+	db := testutil.OpenTestDB(t)
+	owner, err := db.GetOrCreateRepo(first.Dir, origin, "remote")
+	require.NoError(t, err)
+	server := daemon.NewServer(db, config.DefaultConfig(), "")
+	t.Cleanup(func() { require.NoError(t, server.Close()) })
+	ts := httptest.NewServer(server.Handler())
+	t.Cleanup(ts.Close)
+	patchServerAddr(t, ts.URL)
+	t.Chdir(second)
+
+	sha := first.Run("rev-parse", "HEAD")
+	for _, mode := range []string{"explicit", "batch"} {
+		t.Run(mode, func(t *testing.T) {
+			job := testutil.CreateCompletedReview(t, db, owner.ID, sha, "test", "High: fix the bug")
+			args := []string{"--agent", "test", strconv.FormatInt(job.ID, 10)}
+			if mode == "batch" {
+				args = append(args, "--batch")
+			}
+			cmd := fixCmd()
+			cmd.SetArgs(args)
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(io.Discard)
+			require.NoError(t, cmd.ExecuteContext(t.Context()))
+			review, err := db.GetReviewByJobID(job.ID)
+			require.NoError(t, err)
+			assert.True(t, review.Closed)
+		})
+	}
 }
