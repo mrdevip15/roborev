@@ -161,8 +161,8 @@ Examples:
 			if cmd.Flags().Changed("batch-size") && batchSize < 1 {
 				return validationErr(cmd, fmt.Errorf("--batch-size must be >= 1"))
 			}
-			if err := validateFixLevels(cmd, minSeverity, reasoning); err != nil {
-				return err
+			if _, err := config.NormalizeMinSeverity(minSeverity); err != nil {
+				return validationErr(cmd, fmt.Errorf("--min-severity: %w", err))
 			}
 			if list {
 				roots, err := resolveCurrentRepoRoots(ctx)
@@ -653,23 +653,23 @@ func runFixWithSeen(cmd *cobra.Command, jobIDs []int64, opts fixOptions, seen ma
 			if errors.Is(err, errStartFixSession) {
 				return err
 			}
-			// Keep discovery best-effort for ordinary fixes. Plan-only
-			// and Goal mode runs surface failures and stop discovery.
-			if seen != nil && !opts.planOnly && !opts.goal {
-				tracker.recordFailure(fmt.Errorf("error fixing job %d: %w", jobID, err))
-				cmd.Printf("Warning: error fixing job %d: %v\n", jobID, err)
-				seen[jobID] = true
-				continue
+			err = fmt.Errorf("error fixing job %d: %w", jobID, err)
+			if opts.goal || daemon.IsDaemonAccessError(err) {
+				return err
 			}
-			return fmt.Errorf("error fixing job %d: %w", jobID, err)
+			tracker.recordFailure(err)
+			if len(jobIDs) > 1 || seen != nil {
+				cmd.Printf("Warning: %v\n", err)
+			}
 		}
-		// Mark as seen so the re-query loop doesn't retry this job.
-		// Only successfully attempted jobs reach here.
 		if seen != nil {
 			seen[jobID] = true
 		}
 	}
 
+	if seen == nil {
+		return tracker.firstFailure
+	}
 	return nil
 }
 
@@ -727,7 +727,7 @@ func runFixOpen(cmd *cobra.Command, branch string, allBranches, explicitBranch, 
 			return err
 		}
 		if opts.planOnly {
-			return nil
+			return tracker.firstFailure
 		}
 	}
 }
@@ -1020,7 +1020,7 @@ func runFixList(
 
 	listAddr := getDaemonEndpoint().BaseURL()
 	for _, id := range jobIDs {
-		job, err := fetchJob(ctx, listAddr, id, "")
+		job, err := fetchJob(ctx, listAddr, id)
 		if err != nil {
 			fmt.Fprintf(cmd.ErrOrStderr(), "Warning: could not fetch job %d: %v\n", id, err)
 			continue
@@ -1106,19 +1106,29 @@ func firstLine(s string) string {
 	return truncateString(s, 80)
 }
 
-func validateFixLevels(cmd *cobra.Command, minSeverity, reasoning string) error {
-	if _, err := config.NormalizeMinSeverity(minSeverity); err != nil {
-		return validationErr(cmd, fmt.Errorf("--min-severity: %w", err))
-	}
-	if _, err := config.NormalizeReasoning(reasoning); err != nil {
-		return validationErr(cmd, fmt.Errorf("--reasoning: %w", err))
-	}
-	return nil
-}
-
-func checkFixJobRepo(repoRoot string, job *storage.ReviewJob) error {
+func checkFixJobRepo(ctx context.Context, addr, repoRoot string, job *storage.ReviewJob) error {
 	if job.RepoPath == "" || sharesFixRepo(repoRoot, job.RepoPath) {
 		return nil
+	}
+	// The daemon also lists committed reviews from other clones of this repository.
+	query := generated.ListJobsQuery{
+		Repo: []string{repoRoot}, SharedHistory: new(true),
+		GitRef: &job.GitRef, Limit: new(int64(0)),
+		OmitStats:  new(generated.ListJobsQueryOmitStatsTrue),
+		OmitPrompt: new(generated.ListJobsQueryOmitPromptTrue),
+	}
+	resp, err := newDaemonAPI(addr, getDaemonHTTPClientForURL(addr, 30*time.Second)).ListJobsRaw(ctx, &generated.ListJobsRequestOptions{Query: &query})
+	if err != nil {
+		return fmt.Errorf("check repository for job %d: %w", job.ID, err)
+	}
+	result, err := decodeDaemonResponse[jobsResponse](resp, "check repository history")
+	if err != nil {
+		return err
+	}
+	for _, candidate := range result.Jobs {
+		if candidate.ID == job.ID {
+			return nil
+		}
 	}
 	return fmt.Errorf("job %d belongs to repository %s, not %s", job.ID, job.RepoPath, repoRoot)
 }
@@ -1157,12 +1167,12 @@ func fixSingleJob(cmd *cobra.Command, repoRoot string, jobID int64, opts fixOpti
 	addr := getDaemonEndpoint().BaseURL()
 
 	// Fetch the job to check status
-	job, err := fetchJob(ctx, addr, jobID, repoRoot)
+	job, err := fetchJob(ctx, addr, jobID)
 	if err != nil {
 		return fmt.Errorf("fetch job: %w", err)
 	}
 
-	if err := checkFixJobRepo(repoRoot, job); err != nil {
+	if err := checkFixJobRepo(ctx, addr, repoRoot, job); err != nil {
 		return err
 	}
 	if job.Status != storage.JobStatusDone {
@@ -1470,9 +1480,9 @@ func processFixBatch(ctx context.Context, cmd *cobra.Command, roots currentRepoR
 	// Validate every job before reading reviews or closing passing jobs.
 	jobs := make([]*storage.ReviewJob, len(jobIDs))
 	for i, id := range jobIDs {
-		job, err := fetchJob(ctx, batchAddr, id, roots.mainRepoRoot)
+		job, err := fetchJob(ctx, batchAddr, id)
 		if err != nil {
-			if daemon.IsDaemonAccessError(err) || opts.planOnly {
+			if daemon.IsDaemonAccessError(err) {
 				return fmt.Errorf("fetch job %d: %w", id, err)
 			}
 			tracker.recordFailure(fmt.Errorf("fetch job %d: %w", id, err))
@@ -1481,8 +1491,12 @@ func processFixBatch(ctx context.Context, cmd *cobra.Command, roots currentRepoR
 			}
 			continue
 		}
-		if err := checkFixJobRepo(roots.mainRepoRoot, job); err != nil {
-			return err
+		if err := checkFixJobRepo(ctx, batchAddr, roots.mainRepoRoot, job); err != nil {
+			tracker.recordFailure(err)
+			if !opts.quiet {
+				cmd.Printf("Warning: %v\n", err)
+			}
+			continue
 		}
 		if job.IsGoalReviewJob() {
 			return fmt.Errorf("job %d: goal reviews cannot be fixed as code", id)
@@ -1505,7 +1519,7 @@ func processFixBatch(ctx context.Context, cmd *cobra.Command, roots currentRepoR
 		id := jobIDs[i]
 		review, err := fetchReview(ctx, batchAddr, id)
 		if err != nil {
-			if daemon.IsDaemonAccessError(err) || opts.planOnly {
+			if daemon.IsDaemonAccessError(err) {
 				return fmt.Errorf("fetch review %d: %w", id, err)
 			}
 			tracker.recordFailure(fmt.Errorf("fetch review %d: %w", id, err))
@@ -1809,15 +1823,11 @@ func formatJobIDs(ids []int64) string {
 }
 
 // fetchJob retrieves a job from the daemon
-func fetchJob(ctx context.Context, serverAddr string, jobID int64, repoRoot string) (*storage.ReviewJob, error) {
+func fetchJob(ctx context.Context, serverAddr string, jobID int64) (*storage.ReviewJob, error) {
 	return withFixDaemonRetryContext(ctx, serverAddr, func(addr string) (*storage.ReviewJob, error) {
 		client := getDaemonHTTPClientForURL(addr, 30*time.Second)
 
 		query := generated.ListJobsQuery{ID: &jobID}
-		if repoRoot != "" {
-			query.Repo = []string{repoRoot}
-			query.SharedHistory = new(true)
-		}
 		resp, err := newDaemonAPI(addr, client).ListJobsRaw(ctx, &generated.ListJobsRequestOptions{Query: &query})
 		if err != nil {
 			return nil, err

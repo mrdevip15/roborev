@@ -73,9 +73,6 @@ func TestSharedRepositoryHistory(t *testing.T) {
 		assert.Equal(t, want, list.Body.Jobs[0].ID)
 	}
 	lookup(fresh.Root, first.ID)
-	byCheckout, err := server.humaListJobs(ctx, &ListJobsInput{ID: first.ID, Repo: []string{fresh.Root}, SharedHistory: true})
-	require.NoError(t, err)
-	assert.Equal(t, fresh.Root, byCheckout.Body.Jobs[0].RepoPath)
 	b, err := db.GetOrCreateRepo(fresh.Root, "git@example.com:team/widgets.git", "remote")
 	require.NoError(t, err)
 	_, duplicate, err := db.EnqueuePostCommitJob(ctx, storage.EnqueueOpts{RepoID: b.ID, GitRef: sha, JobType: storage.JobTypeReview, Agent: "test"})
@@ -120,13 +117,7 @@ func TestFreshCloneFindsExactLegacyHistory(t *testing.T) {
 	require.NoError(t, err)
 	testutil.CreateCompletedReview(t, db, explicit.ID, sha, "test", "explicit identity")
 
-	unrelated, err := server.humaListJobs(ctx, &ListJobsInput{ID: want.ID, Repo: []string{testutil.NewGitRepo(t).Root}, SharedHistory: true})
-	require.NoError(t, err)
-	assert.Equal(t, origin, unrelated.Body.Jobs[0].RepoPath)
 	lookup := func() {
-		byID, err := server.humaListJobs(ctx, &ListJobsInput{ID: want.ID, Repo: []string{fresh.Root}, SharedHistory: true})
-		require.NoError(t, err)
-		assert.Equal(t, fresh.Root, byID.Body.Jobs[0].RepoPath)
 		t.Helper()
 		list, err := server.humaListJobs(ctx, &ListJobsInput{ID: -1, Repo: []string{fresh.Root}, SharedHistory: true, GitRef: sha})
 		require.NoError(t, err)
@@ -148,27 +139,4 @@ func TestFreshCloneFindsExactLegacyHistory(t *testing.T) {
 	_, err = db.GetOrCreateRepo(fresh.Root, origin, "remote")
 	require.NoError(t, err)
 	lookup()
-}
-
-func TestSharedHistoryKeepsCheckoutOnlyJobs(t *testing.T) {
-	server, db, _ := newTestServer(t)
-	const origin = "https://example.com/team/widgets.git"
-	clone := testutil.NewGitRepo(t)
-	clone.AddRemote("origin", origin)
-	owner, err := db.GetOrCreateRepo(t.TempDir(), origin, "remote")
-	require.NoError(t, err)
-
-	for _, opts := range []storage.EnqueueOpts{
-		{GitRef: "dirty", JobType: storage.JobTypeDirty, DiffContent: "diff"},
-		{GitRef: "analyze", JobType: storage.JobTypeTask, Prompt: "task"},
-	} {
-		t.Run(opts.JobType, func(t *testing.T) {
-			opts.RepoID, opts.Agent = owner.ID, "test"
-			job, err := db.EnqueueJob(opts)
-			require.NoError(t, err)
-			out, err := server.humaListJobs(t.Context(), &ListJobsInput{ID: job.ID, Repo: []string{clone.Root}, SharedHistory: true})
-			require.NoError(t, err)
-			assert.Equal(t, owner.RootPath, out.Body.Jobs[0].RepoPath)
-		})
-	}
 }

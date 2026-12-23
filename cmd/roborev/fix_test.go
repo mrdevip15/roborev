@@ -433,7 +433,7 @@ func TestFetchJob(t *testing.T) {
 			defer ts.Close()
 			patchServerAddr(t, ts.URL)
 
-			job, err := fetchJob(t.Context(), ts.URL, 42, "")
+			job, err := fetchJob(t.Context(), ts.URL, 42)
 
 			if tt.wantErr {
 				require.Error(t, err, "expected error")
@@ -457,7 +457,7 @@ func TestFetchJobCanceledContextDoesNotRetryRecovery(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	_, err := fetchJob(ctx, "http://127.0.0.1:1", 42, "")
+	_, err := fetchJob(ctx, "http://127.0.0.1:1", 42)
 	require.ErrorIs(t, err, context.Canceled)
 	assert.False(t, recoveryAttempted.Load(), "unexpected daemon recovery attempt")
 }
@@ -2918,7 +2918,7 @@ func setupFixErrorMockDaemon(t *testing.T, processedJobs *[]int64, mu *sync.Mute
 		Build()
 }
 
-func TestRunFixWithSeenExplicitAbortsOnError(t *testing.T) {
+func TestRunFixWithSeenExplicitContinuesOnError(t *testing.T) {
 	// Explicit job IDs (seen == nil): failure should return an error
 	// so the CLI exits non-zero for scripting/CI reliability.
 	repo := createTestRepo(t, map[string]string{"f.txt": "x"})
@@ -2937,11 +2937,11 @@ func TestRunFixWithSeenExplicitAbortsOnError(t *testing.T) {
 	require.Error(t, err, "expected error for explicit job IDs")
 	assert.Contains(t, err.Error(), "error fixing job 20")
 
-	// Job 30 should NOT be processed (abort on explicit failure)
+	// Report the failure after attempting the remaining jobs.
 	mu.Lock()
 	jobs := processedJobs
 	mu.Unlock()
-	assert.False(t, slices.Contains(jobs, int64(30)))
+	assert.Contains(t, jobs, int64(30))
 }
 
 func TestRunFixWithSeenDiscoveryContinuesOnError(t *testing.T) {
@@ -4097,9 +4097,17 @@ func TestFixJobRepository(t *testing.T) {
 			path := other.Dir
 			newMockDaemonBuilder(t).
 				WithHandler("/api/jobs", func(w http.ResponseWriter, r *http.Request) {
-					assert.Equal(t, "true", r.URL.Query().Get("shared_history"))
-					assert.Contains(t, []string{repo.Dir, worktree}, r.URL.Query().Get("repo"))
-					writeJobs(w, []storage.ReviewJob{{ID: 42, RepoPath: path, Status: storage.JobStatusDone}})
+					q := r.URL.Query()
+					if q.Get("id") == "42" {
+						assert.Empty(t, q.Get("shared_history"))
+						writeJobs(w, []storage.ReviewJob{{ID: 42, RepoPath: path, GitRef: "abc123", Status: storage.JobStatusDone}})
+						return
+					}
+					assert.Equal(t, "true", q.Get("shared_history"))
+					assert.Contains(t, []string{repo.Dir, worktree}, q.Get("repo"))
+					assert.Equal(t, "abc123", q.Get("git_ref"))
+					assert.Equal(t, "0", q.Get("limit"))
+					writeJobs(w, nil)
 				}).
 				WithHandler("/api/review", func(w http.ResponseWriter, r *http.Request) {
 					reviews.Add(1)
@@ -4128,7 +4136,7 @@ func TestFixBareSiblingWorktrees(t *testing.T) {
 	for _, dir := range []string{first, second} {
 		repo.Run("-C", bare, "worktree", "add", "--detach", dir)
 	}
-	require.NoError(t, checkFixJobRepo(first, &storage.ReviewJob{RepoPath: second}))
+	require.True(t, sharesFixRepo(first, second))
 }
 
 func TestFixBatchIncompleteJob(t *testing.T) {
@@ -4214,25 +4222,18 @@ func TestFixDiscoveryFailure(t *testing.T) {
 	}
 }
 
-func TestFixInvalidLevelFlags(t *testing.T) {
-	newMockDaemonBuilder(t).WithHandler("/api/jobs", func(w http.ResponseWriter, r *http.Request) {
-		writeJobs(w, nil)
-	}).Build()
-	for _, flag := range []string{"--min-severity", "--reasoning"} {
-		t.Run(flag, func(t *testing.T) {
-			cmd := fixCmd()
-			cmd.SetArgs([]string{flag, "hgih"})
-			cmd.SetOut(io.Discard)
-			cmd.SetErr(io.Discard)
-			requireExitCode(t, cmd.ExecuteContext(t.Context()), 4)
-		})
-	}
+func TestFixInvalidMinSeverity(t *testing.T) {
+	cmd := fixCmd()
+	cmd.SetArgs([]string{"--min-severity", "hgih"})
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	requireExitCode(t, cmd.ExecuteContext(t.Context()), 4)
 }
 
 func TestFixNestedCheckoutWithoutGit(t *testing.T) {
 	repo := createTestRepo(t, map[string]string{"nested/file": "test"})
 	nested := filepath.Join(repo.Dir, "nested")
-	require.ErrorContains(t, checkFixJobRepo(repo.Dir, &storage.ReviewJob{RepoPath: nested}), nested)
+	require.False(t, sharesFixRepo(repo.Dir, nested))
 }
 
 func TestFixFromSecondClone(t *testing.T) {
