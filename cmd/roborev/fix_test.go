@@ -4105,7 +4105,7 @@ func TestFixJobRepository(t *testing.T) {
 					}
 					assert.Equal(t, "true", q.Get("shared_history"))
 					assert.Contains(t, []string{repo.Dir, worktree}, q.Get("repo"))
-					assert.Equal(t, "abc123", q.Get("git_ref"))
+					assert.Equal(t, "abc123", q.Get("search"))
 					assert.Equal(t, "0", q.Get("limit"))
 					writeJobs(w, nil)
 				}).
@@ -4273,9 +4273,13 @@ func TestFixFromSecondClone(t *testing.T) {
 	t.Chdir(second)
 
 	sha := first.Run("rev-parse", "HEAD")
-	for _, mode := range []string{"explicit", "batch"} {
+	for _, mode := range []string{"explicit", "batch", "panel member"} {
 		t.Run(mode, func(t *testing.T) {
 			job := testutil.CreateCompletedReview(t, db, owner.ID, sha, "test", "High: fix the bug")
+			if mode == "panel member" {
+				_, err := db.ExecContext(t.Context(), "UPDATE review_jobs SET panel_role = 'member' WHERE id = ?", job.ID)
+				require.NoError(t, err)
+			}
 			args := []string{"--agent", "test", strconv.FormatInt(job.ID, 10)}
 			if mode == "batch" {
 				args = append(args, "--batch")

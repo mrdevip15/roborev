@@ -1113,9 +1113,10 @@ func checkFixJobRepo(ctx context.Context, addr, repoRoot string, job *storage.Re
 	// The daemon also lists committed reviews from other clones of this repository.
 	query := generated.ListJobsQuery{
 		Repo: []string{repoRoot}, SharedHistory: new(true),
-		GitRef: &job.GitRef, Limit: new(int64(0)),
-		OmitStats:  new(generated.ListJobsQueryOmitStatsTrue),
-		OmitPrompt: new(generated.ListJobsQueryOmitPromptTrue),
+		Search: &job.GitRef, Limit: new(int64(0)),
+		IncludePanelMembers: new(generated.ListJobsQueryIncludePanelMembersTrue),
+		OmitStats:           new(generated.ListJobsQueryOmitStatsTrue),
+		OmitPrompt:          new(generated.ListJobsQueryOmitPromptTrue),
 	}
 	resp, err := newDaemonAPI(addr, getDaemonHTTPClientForURL(addr, 30*time.Second)).ListJobsRaw(ctx, &generated.ListJobsRequestOptions{Query: &query})
 	if err != nil {
@@ -1837,8 +1838,7 @@ func fetchJob(ctx context.Context, serverAddr string, jobID int64) (*storage.Rev
 	return withFixDaemonRetryContext(ctx, serverAddr, func(addr string) (*storage.ReviewJob, error) {
 		client := getDaemonHTTPClientForURL(addr, 30*time.Second)
 
-		query := generated.ListJobsQuery{ID: &jobID}
-		resp, err := newDaemonAPI(addr, client).ListJobsRaw(ctx, &generated.ListJobsRequestOptions{Query: &query})
+		resp, err := newDaemonAPI(addr, client).ListJobsRaw(ctx, &generated.ListJobsRequestOptions{Query: &generated.ListJobsQuery{ID: &jobID}})
 		if err != nil {
 			return nil, err
 		}
