@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"path/filepath"
 	"time"
@@ -296,24 +295,6 @@ func planPostCommitBatch(
 	return decision
 }
 
-// resolvePendingPostCommitCheckpoint drops every entry whose checkpoint is its
-// tip, which has nothing pending, then resolves the checkpoint. Keeping one,
-// under this branch's name or a renamed branch's old name, would fold later
-// commits into a pending range once batching is off.
-func resolvePendingPostCommitCheckpoint(
-	ctx context.Context,
-	root, branch, head string,
-	state *postCommitBatchState,
-) (checkpoint string, hasCheckpoint, stateChanged bool) {
-	before := len(state.Branches)
-	maps.DeleteFunc(state.Branches, func(_ string, e postCommitBatchEntry) bool { return e.Checkpoint == e.Tip })
-	dropped := len(state.Branches) < before
-	checkpoint, hasCheckpoint, stateChanged = resolvePostCommitCheckpoint(
-		ctx, root, branch, head, state,
-	)
-	return checkpoint, hasCheckpoint, stateChanged || dropped
-}
-
 // resolvePostCommitCheckpoint returns the branch's checkpoint, adopting
 // orphaned state entries when that widens the pending range. An orphaned
 // entry — a stored branch name that no longer resolves, typically left by a
@@ -541,7 +522,7 @@ func planDisabledPostCommitBatch(
 	}
 	// A rename before batching was disabled leaves the pending range under
 	// the old branch name; adoption moves it here so the drain covers it.
-	checkpoint, hasCheckpoint, stateChanged := resolvePendingPostCommitCheckpoint(
+	checkpoint, hasCheckpoint, stateChanged := resolvePostCommitCheckpoint(
 		ctx, root, branch, head, &state,
 	)
 	if stateChanged {
