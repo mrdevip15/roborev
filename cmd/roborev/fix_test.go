@@ -4167,6 +4167,24 @@ func TestFixBatchIncompleteJob(t *testing.T) {
 	}
 }
 
+func TestFixPlanOnlyStopsAtMissingJob(t *testing.T) {
+	repo := createTestRepo(t, map[string]string{"file": "test"})
+	t.Chdir(repo.Dir)
+	for _, batch := range []bool{false, true} {
+		t.Run(fmt.Sprintf("batch=%t", batch), func(t *testing.T) {
+			newMockDaemonBuilder(t).WithHandler("/api/jobs", func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, "42", r.URL.Query().Get("id"))
+				writeJobs(w, nil)
+			}).Build()
+			cmd := fixCmd()
+			cmd.SetArgs([]string{"--agent", "test", "--plan-only", fmt.Sprintf("--batch=%t", batch), "42", "43"})
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(io.Discard)
+			require.ErrorContains(t, cmd.ExecuteContext(t.Context()), "42")
+		})
+	}
+}
+
 func TestFixBatchPlanOnlyIncompleteJob(t *testing.T) {
 	repo := createTestRepo(t, map[string]string{"file": "test"})
 	t.Chdir(repo.Dir)

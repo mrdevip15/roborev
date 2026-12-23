@@ -654,7 +654,7 @@ func runFixWithSeen(cmd *cobra.Command, jobIDs []int64, opts fixOptions, seen ma
 				return err
 			}
 			err = fmt.Errorf("error fixing job %d: %w", jobID, err)
-			if opts.goal || daemon.IsDaemonAccessError(err) {
+			if opts.planOnly || opts.goal || daemon.IsDaemonAccessError(err) {
 				return err
 			}
 			tracker.recordFailure(err)
@@ -1482,7 +1482,7 @@ func processFixBatch(ctx context.Context, cmd *cobra.Command, roots currentRepoR
 	for i, id := range jobIDs {
 		job, err := fetchJob(ctx, batchAddr, id)
 		if err != nil {
-			if daemon.IsDaemonAccessError(err) {
+			if opts.planOnly || daemon.IsDaemonAccessError(err) {
 				return fmt.Errorf("fetch job %d: %w", id, err)
 			}
 			tracker.recordFailure(fmt.Errorf("fetch job %d: %w", id, err))
@@ -1492,6 +1492,9 @@ func processFixBatch(ctx context.Context, cmd *cobra.Command, roots currentRepoR
 			continue
 		}
 		if err := checkFixJobRepo(ctx, batchAddr, roots.mainRepoRoot, job); err != nil {
+			if opts.planOnly {
+				return err
+			}
 			tracker.recordFailure(err)
 			if !opts.quiet {
 				cmd.Printf("Warning: %v\n", err)
@@ -1502,7 +1505,11 @@ func processFixBatch(ctx context.Context, cmd *cobra.Command, roots currentRepoR
 			return fmt.Errorf("job %d: goal reviews cannot be fixed as code", id)
 		}
 		if job.Status != storage.JobStatusDone {
-			tracker.recordFailure(fmt.Errorf("job %d is not complete (status: %s)", id, job.Status))
+			err := fmt.Errorf("job %d is not complete (status: %s)", id, job.Status)
+			if opts.planOnly {
+				return err
+			}
+			tracker.recordFailure(err)
 			if !opts.quiet {
 				cmd.Printf("Warning: skipping job %d (status: %s)\n", id, job.Status)
 			}
@@ -1519,7 +1526,7 @@ func processFixBatch(ctx context.Context, cmd *cobra.Command, roots currentRepoR
 		id := jobIDs[i]
 		review, err := fetchReview(ctx, batchAddr, id)
 		if err != nil {
-			if daemon.IsDaemonAccessError(err) {
+			if opts.planOnly || daemon.IsDaemonAccessError(err) {
 				return fmt.Errorf("fetch review %d: %w", id, err)
 			}
 			tracker.recordFailure(fmt.Errorf("fetch review %d: %w", id, err))
