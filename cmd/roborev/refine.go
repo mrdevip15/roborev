@@ -1267,7 +1267,9 @@ func defaultReviewCount(jobs []storage.ReviewJob) int {
 
 func filterRefineList(ctx context.Context, cmd *cobra.Command, worktreeRoot string, failed []storage.ReviewJob, detached bool) ([]storage.ReviewJob, error) {
 	before := defaultReviewCount(failed)
+	missingFrom := missingFromBranch
 	if detached {
+		missingFrom = missingFromCheckout
 		matcher, err := git.NewHeadAncestryMatcherCtx(ctx, worktreeRoot, "HEAD")
 		if err != nil {
 			return nil, err
@@ -1285,7 +1287,7 @@ func filterRefineList(ctx context.Context, cmd *cobra.Command, worktreeRoot stri
 
 	skipped := before - defaultReviewCount(failed)
 	if skipped > 0 {
-		cmd.Printf(skippedDefaultReviews, skipped)
+		cmd.Printf(skippedDefaultReviews, skipped, missingFrom)
 	}
 	if len(failed) == 0 {
 		if skipped == 0 {

@@ -839,11 +839,15 @@ func (opts fixOptions) skipClosed(cmd *cobra.Command, id int64, closed bool) boo
 	return true
 }
 
-const skippedDefaultReviews = "Skipped %d review(s) of default-branch commits that your branch doesn't contain.\n"
+const (
+	skippedDefaultReviews = "Skipped %d review(s) of default-branch commits missing from %s.\n"
+	missingFromCheckout   = "the current checkout"
+	missingFromBranch     = "your local copy of that branch"
+)
 
 func printFixDiscovery(ctx context.Context, cmd *cobra.Command, roots currentRepoRoots, found, skipped int) {
 	if skipped > 0 {
-		cmd.Printf(skippedDefaultReviews, skipped)
+		cmd.Printf(skippedDefaultReviews, skipped, missingFromCheckout)
 	} else if found == 0 {
 		cmd.Println("No open jobs found.")
 		printOutsideRepoHint(ctx, cmd, roots)

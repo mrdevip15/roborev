@@ -426,11 +426,12 @@ func TestRefineListDefaultReview(t *testing.T) {
 	assert.Contains(t, list(false), "To refine: roborev refine (on the default branch, add --since <commit> with a commit before the reviewed ones)")
 	assert.Contains(t, list(true), "Job #1")
 	repo.Run("reset", "--hard", base)
-	const skipped = "Skipped 1 review(s) of default-branch commits that your branch doesn't contain.\n"
+	const skipped = "Skipped 1 review(s) of default-branch commits missing from your local copy of that branch.\n"
 	assert.Equal(t, skipped, list(false))
 	assert.Equal(t, skipped, list(true))
 	repo.Run("checkout", "--detach", base)
-	assert.Equal(t, skipped, list(false))
+	assert.Equal(t, "Skipped 1 review(s) of default-branch commits missing from the current checkout.\n", list(false))
+	assert.Equal(t, skipped, list(true))
 }
 
 func TestRefineWaitsForMidRangeReviewAfterPass(t *testing.T) {

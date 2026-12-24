@@ -4853,7 +4853,7 @@ func TestFixExplicitBranchRequiresDefaultCommitInCheckout(t *testing.T) {
 	assert.Equal(t, 1, skipped)
 	out, err := runFixOpenIn(t, repo.Dir, "", true, false, false, fixOptions{})
 	require.NoError(t, err)
-	assert.Contains(t, out, "Skipped 1 review(s) of default-branch commits that your branch doesn't contain.")
+	assert.Contains(t, out, "Skipped 1 review(s) of default-branch commits missing from the current checkout.")
 	assert.NotContains(t, out, "No open jobs found.")
 	out, err = runWithOutput(t, repo.Dir, func(cmd *cobra.Command) error {
 		return runFixList(cmd, "", true, false, false, true)
