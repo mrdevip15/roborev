@@ -569,12 +569,12 @@ func fixJobDirect(ctx context.Context, params fixJobParams, fixPrompt string) (*
 	if agentErr != nil {
 		return nil, fmt.Errorf("fix agent failed: %w", agentErr)
 	}
-	if recordErr != nil {
-		return nil, recordErr
-	}
 	result.AgentOutput = agentOutput
 	if credited {
 		return result, nil
+	}
+	if recordErr != nil {
+		return nil, recordErr
 	}
 	after, err := git.SnapshotDirtyFiles(ctx, params.RepoRoot)
 	if err != nil {
@@ -633,11 +633,11 @@ func fixJobDirect(ctx context.Context, params fixJobParams, fixPrompt string) (*
 		}
 		fmt.Fprintf(out, "Warning: commit agent failed: %v\n", retryErr)
 	}
-	if recordErr != nil {
-		return nil, recordErr
-	}
 	if credited {
 		return result, nil
+	}
+	if recordErr != nil {
+		return nil, recordErr
 	}
 	after, err = git.SnapshotDirtyFiles(ctx, params.RepoRoot)
 	if err != nil {

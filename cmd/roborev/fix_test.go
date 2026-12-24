@@ -2116,6 +2116,19 @@ func TestFixJobDirect_RetryThreadsCapturedSessionID(t *testing.T) {
 	assert.Contains(t, calls[1].Prompt, "Check the pending changes against the autofix guidelines")
 }
 
+func TestFixJobDirectCancelledAfterEnqueue(t *testing.T) {
+	repo := createTestRepo(t, map[string]string{"main.go": "package main\n"})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ag := &agent.FakeAgent{NameStr: "test", ReviewFn: func(context.Context, string, string, string, io.Writer) (string, error) {
+		repo.CommitFile("fix.txt", "fixed", "fix")
+		return "done", nil
+	}}
+	result, err := fixJobDirect(ctx, fixJobParams{RepoRoot: repo.Dir, Agent: ag, Enqueue: func(string) { cancel() }}, "fix")
+	require.NoError(t, err)
+	assert.True(t, result.CommitCreated)
+}
+
 func TestFixJobDirect_SnapshotFailure(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
