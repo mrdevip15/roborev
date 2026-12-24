@@ -170,7 +170,7 @@ Use --all-branches to discover and refine all branches with failed reviews.`,
 				cmd.SetContext(ctx)
 			}
 			err := runRefineCommand(cmd, opts)
-			if err != nil && cmd.Context().Err() == context.Canceled {
+			if cmd.Context().Err() == context.Canceled {
 				if _, ok := errors.AsType[*exitError](err); !ok {
 					return &exitError{code: 1, cause: errors.New("refine stopped"), noHelp: true}
 				}
