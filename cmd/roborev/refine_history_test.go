@@ -321,6 +321,34 @@ func TestRefineReportsSkippedFailureAfterPassingBranchReview(t *testing.T) {
 	assert.Contains(t, output, "refine skipped 1 review(s) that are still open: jobs [7]")
 	assert.NotContains(t, output, "Branch is ready")
 	assert.False(t, d.reviews[7].Closed)
+	assert.Equal(t, 1, d.jobReviewFetches[7])
+}
+
+func TestRefineRechecksFailuresAfterBranchPass(t *testing.T) {
+	repo := newPlanTestRepo(t, map[string]string{"source.go": "package source\n"})
+	base := repo.HeadSHA()
+	initial := repo.CommitFile("next.go", "package source\n", "Add next source")
+	d := newRefineHistoryDaemon(t, initial)
+	d.allowBranchReview = true
+	d.onReview = func(r *storage.Review) {
+		if r.JobID == 9 {
+			r.VerdictBool = new(1)
+		}
+		if r.JobID == 8 {
+			r.VerdictBool = new(1)
+			d.reviews[7].Closed = true
+			d.addReview(10, initial, "High: missing error check")
+		}
+	}
+	output, err := captureRefineHistoryTest(t, repo, base, 3, &agent.FakeAgent{
+		NameStr: "refine-late-failure-test",
+		ReviewFn: func(context.Context, string, string, string, io.Writer) (string, error) {
+			return "No changes", nil
+		},
+	})
+	require.NoError(t, err)
+	assert.Contains(t, output, "refine skipped 1 review(s) that are still open: jobs [10]")
+	assert.NotContains(t, output, "Branch is ready")
 }
 
 func TestRefineBranchWaitStopsAfterOutage(t *testing.T) {

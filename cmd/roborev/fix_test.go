@@ -1514,6 +1514,22 @@ func TestRunFixOpen(t *testing.T) {
 		assert.NotContains(t, jobs.fetchedIDs(), int64(30), "passed review should not be fetched for fixing")
 	})
 
+	t.Run("passes branch filter to API", func(t *testing.T) {
+		var gotBranch string
+		_ = newMockDaemonBuilder(t).
+			WithHandler("/api/jobs", func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Get("closed") == "false" {
+					gotBranch = r.URL.Query().Get("branch")
+				}
+				writeJobs(w, nil)
+			}).
+			Build()
+
+		_, err := runFixOpenIn(t, repo.Dir, "feature-branch", false, true, false, fixOptions{agentName: "test"})
+		require.NoError(t, err, "runFixOpen")
+		assert.Equal(t, "feature-branch", gotBranch)
+	})
+
 	t.Run("server error", func(t *testing.T) {
 		_ = newMockDaemonBuilder(t).
 			WithHandler("/api/jobs", func(w http.ResponseWriter, r *http.Request) {
@@ -1567,7 +1583,7 @@ func TestRunFixOpen(t *testing.T) {
 				{ID: 41, RepoPath: repo.Dir, Status: storage.JobStatusDone, Agent: "test", Branch: "wrong-branch", GitRef: "dirty", JobType: storage.JobTypeDirty, Verdict: &failVerdict},
 			}},
 			checkQuery: func(q neturl.Values) {
-				assert.Empty(t, q.Get("branch"))
+				assert.Equal(t, "target-branch", q.Get("branch"))
 			},
 		}
 

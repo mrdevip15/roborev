@@ -760,11 +760,14 @@ func runRefine(ctx context.Context, runCtx RunContext, opts refineOptions) error
 					return err
 				}
 				if review.Verdict() == "P" {
-					reportRefineResult(skippedReviews)
-					return nil
+					currentFailedReview, err = failureBehindPass(ctx, client, repoPath, reviewCommits, skippedReviews, &stall)
+					if currentFailedReview == nil {
+						return err
+					}
+				} else {
+					fmt.Printf("\nBranch review failed. Addressing findings...\n")
+					currentFailedReview = review
 				}
-				fmt.Printf("\nBranch review failed. Addressing findings...\n")
-				currentFailedReview = review
 			}
 		}
 
@@ -1404,7 +1407,7 @@ func runRefineAllBranches(
 		return job.Source == storage.JobSourceCIBranch
 	})
 	if skipped := total - len(jobs); skipped > 0 {
-		fmt.Printf("Skipped %d default-branch review(s). To fix them, check out the default branch, "+
+		fmt.Printf("Excluded %d default-branch review(s) from branch selection. To fix them there, check out the default branch, "+
 			"pull, and run `roborev refine --since <commit>` with a commit before the reviewed ones.\n", skipped)
 	}
 	jobs, err = localRefineFailures(ctx, repoPath, jobs)
@@ -1574,16 +1577,25 @@ func findFailedReviewForBranch(ctx context.Context, client daemon.Client, repoPa
 	if err != nil {
 		return nil, err
 	}
+	// Drop closed jobs from the skip list using the same open-job snapshot.
+	closed := maps.Clone(skip)
 	byCommit := make(map[string][]storage.ReviewJob)
 	for _, job := range slices.Backward(jobs) {
+		delete(closed, job.ID)
 		if !job.IsReadableReview() || !isCodeReviewSource(job) || job.IncompletePanel() || job.Verdict == nil {
 			continue
 		}
 		end, _ := refinePlanReviewEndpoint(job.GitRef)
 		byCommit[end] = append(byCommit[end], job)
 	}
+	for id := range closed {
+		delete(skip, id)
+	}
 	for _, sha := range commits {
 		for _, job := range byCommit[sha] {
+			if skip[job.ID] {
+				continue
+			}
 			switch *job.Verdict {
 			case "P":
 				if err := client.MarkReviewClosed(ctx, job.ID); err != nil {
@@ -1594,7 +1606,7 @@ func findFailedReviewForBranch(ctx context.Context, client daemon.Client, repoPa
 				if err != nil {
 					return nil, fmt.Errorf("fetching review for %s: %w", gitrepo.ShortSHA(sha), err)
 				}
-				if review != nil && !review.Closed && !skip[review.JobID] && review.Verdict() == "F" {
+				if review != nil && !review.Closed && review.Verdict() == "F" {
 					return review, nil
 				}
 			}
