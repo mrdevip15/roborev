@@ -34,7 +34,7 @@ func TestRefinePlanFlags(t *testing.T) {
 }
 
 func TestRefinePlanOnlySnapshot(t *testing.T) {
-	for _, mode := range []string{"failed", "backup", "stop-on-stall", "range", "three-dot-range", "passing", "pending", "all-branches", "all-branches-range", "rewritten-branch", "outside-range", "missing-branch", "renamed-branch", "other-branch", "merged-branch"} {
+	for _, mode := range []string{"failed", "backup", "stop-on-stall", "range", "three-dot-range", "passing", "pending", "all-branches", "all-branches-range", "rewritten-branch", "outside-range", "missing-branch", "renamed-branch", "renamed-other-clone", "other-branch", "merged-branch"} {
 		t.Run(mode, func(t *testing.T) {
 			repo := newPlanTestRepo(t, map[string]string{"source.go": "package source\n"})
 			base := repo.HeadSHA()
@@ -80,7 +80,7 @@ func TestRefinePlanOnlySnapshot(t *testing.T) {
 				ref = head
 				branch = "other"
 			}
-			if mode == "renamed-branch" {
+			if mode == "renamed-branch" || mode == "renamed-other-clone" {
 				repo.Run("branch", "-m", "renamed")
 				wantBranch = "renamed"
 			}
@@ -103,6 +103,9 @@ func TestRefinePlanOnlySnapshot(t *testing.T) {
 				WithHandler("/api/jobs", func(w http.ResponseWriter, r *http.Request) {
 					queries++
 					jobs := []storage.ReviewJob{{ID: 7, Status: status, Agent: "test", JobType: storage.JobTypeReview, GitRef: ref, Branch: branch, Verdict: &verdict}}
+					if mode == "renamed-other-clone" {
+						jobs[0].RepoPath = "/other/clone"
+					}
 					if mode == "backup" {
 						other := jobs[0]
 						other.ID = 8

@@ -1219,15 +1219,27 @@ func queryRefineFailures(ctx context.Context, root, branch string) ([]storage.Re
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(jobs, func(j storage.ReviewJob) bool {
+	jobs = slices.DeleteFunc(jobs, func(j storage.ReviewJob) bool {
 		return j.Status != storage.JobStatusDone || j.Verdict == nil || *j.Verdict != "F" || j.IncompletePanel() || !isFixCandidateJob(j)
-	}), nil
+	})
+	return jobs, nil
+}
+
+// Previews and branch discovery also skip other clones' reviews that don't
+// apply here. Planning selects by commit history alone.
+func queryRefineLocalFailures(ctx context.Context, root, branch string) ([]storage.ReviewJob, error) {
+	jobs, err := queryRefineFailures(ctx, root, branch)
+	if err != nil {
+		return nil, err
+	}
+	roots := currentRepoRoots{mainRepoRoot: refineMainRoot(ctx, root), worktreeRoot: root}
+	return dropOtherCloneJobsMissingHere(ctx, roots, jobs)
 }
 
 // A branch recorded by a review may be absent or point to unrelated work
 // here. Preview and branch discovery must agree before attempting checkout.
 func queryRefineBranchFailures(ctx context.Context, root, branch string) ([]storage.ReviewJob, error) {
-	jobs, err := queryRefineFailures(ctx, root, branch)
+	jobs, err := queryRefineLocalFailures(ctx, root, branch)
 	if err != nil {
 		return nil, err
 	}
