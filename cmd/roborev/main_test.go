@@ -251,6 +251,7 @@ func TestRunRefineQuietNonTTYTimerOutput(t *testing.T) {
 	md := NewMockDaemon(t, MockRefineHooks{})
 	defer md.Close()
 
+	md.State.jobs[42] = &storage.ReviewJob{ID: 42, GitRef: headSHA, Status: storage.JobStatusDone, JobType: storage.JobTypeReview, Verdict: new("F")}
 	md.State.reviews[headSHA] = &storage.Review{
 		ID: 1, JobID: 42, Output: "**Bug found**: fail", VerdictBool: new(0), Closed: false,
 	}
@@ -276,6 +277,7 @@ func TestRunRefineStopsLiveTimerOnAgentError(t *testing.T) {
 	md := NewMockDaemon(t, MockRefineHooks{})
 	defer md.Close()
 
+	md.State.jobs[7] = &storage.ReviewJob{ID: 7, GitRef: headSHA, Status: storage.JobStatusDone, JobType: storage.JobTypeReview, Verdict: new("F")}
 	md.State.reviews[headSHA] = &storage.Review{
 		ID: 1, JobID: 7, Output: "**Bug found**: fail", VerdictBool: new(0), Closed: false,
 	}
@@ -336,23 +338,6 @@ func TestRefinePendingJobWaitDoesNotConsumeIteration(t *testing.T) {
 			s.mu.Unlock()
 			writeJobs(w, []storage.ReviewJob{jobCopy})
 			return true
-		}
-		if gitRef := q.Get("git_ref"); gitRef != "" {
-			s.mu.Lock()
-			var job *storage.ReviewJob
-			for _, j := range s.jobs {
-				if j.GitRef == gitRef {
-					job = j
-					break
-				}
-			}
-			if job != nil {
-				jobCopy := *job
-				s.mu.Unlock()
-				writeJobs(w, []storage.ReviewJob{jobCopy})
-				return true
-			}
-			s.mu.Unlock()
 		}
 		return false // fall through to base handler
 	}

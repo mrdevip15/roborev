@@ -325,7 +325,7 @@ func TestRefineBranchWaitStopsAfterOutage(t *testing.T) {
 	})
 	var unreachable *daemon.DaemonUnreachableError
 	require.ErrorAs(t, err, &unreachable)
-	assert.EqualValues(t, 10, unreachable.JobID)
+	assert.EqualValues(t, 9, unreachable.JobID)
 	assert.NotContains(t, err.Error(), "branch review failed")
 }
 

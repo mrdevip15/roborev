@@ -170,7 +170,7 @@ func TestRefineDiscoversReviewsAcrossClones(t *testing.T) {
 	daemonFromHandler(t, server.Handler())
 	client, err := daemon.NewHTTPClientFromRuntime(t.Context())
 	require.NoError(t, err)
-	review, err := findFailedReviewForBranch(t.Context(), client, repo.Dir, []string{head}, nil)
+	review, err := findFailedReviewForBranch(t.Context(), client, repo.Dir, "", []string{head}, nil)
 	require.NoError(t, err)
 	require.NotNil(t, review)
 	require.Equal(t, want, review.JobID)
@@ -251,6 +251,7 @@ func TestRefineReusesOpenRangeFailureAcrossClones(t *testing.T) {
 			_, err = db.ClaimJob("worker")
 			require.NoError(t, err)
 			require.NoError(t, testutil.CompleteReviewFixture(db, job.ID, "worker", "", tc.output))
+			t.Cleanup(func() { assert.NoError(t, db.MarkReviewClosedByJobID(job.ID, true)) })
 			if tc.closed {
 				require.NoError(t, db.MarkReviewClosedByJobID(job.ID, true))
 			}
@@ -292,7 +293,7 @@ func TestRefineFindsFailureBehindPass(t *testing.T) {
 	daemonFromHandler(t, server.Handler())
 	client, err := daemon.NewHTTPClientFromRuntime(t.Context())
 	require.NoError(t, err)
-	review, err := findFailedReviewForBranch(t.Context(), client, repo.Dir, []string{sha}, nil)
+	review, err := findFailedReviewForBranch(t.Context(), client, repo.Dir, "", []string{sha}, nil)
 	require.NoError(t, err)
 	require.NotNil(t, review)
 	assert.Equal(t, first, review.JobID)
@@ -317,7 +318,7 @@ func TestRefineFindsDefaultBranchRange(t *testing.T) {
 	}).Build()
 	client, err := daemon.NewHTTPClientFromRuntime(t.Context())
 	require.NoError(t, err)
-	review, err := findFailedReviewForBranch(t.Context(), client, repo.Dir, []string{head}, nil)
+	review, err := findFailedReviewForBranch(t.Context(), client, repo.Dir, "", []string{head}, nil)
 	require.NoError(t, err)
 	require.NotNil(t, review)
 }
@@ -377,4 +378,30 @@ func TestRefineAllBranchesIgnoresDefaultBranchCI(t *testing.T) {
 		require.NoError(t, runRefineAllBranches(cmd, refineOptions{allBranches: true, agentName: "test"}))
 	})
 	assert.Contains(t, output, "No branches with failed reviews found.")
+}
+
+func TestRefineFindsBranchHookFailureBehindPass(t *testing.T) {
+	repo := createTestRepo(t, map[string]string{"f": "x", ".roborev.toml": `post_commit_review = "branch"`})
+	base := repo.HeadSHA()
+	first := repo.CommitFile("f", "y", "first")
+	head := repo.CommitFile("f", "z", "second")
+	db := testutil.OpenTestDB(t)
+	owner, err := db.GetOrCreateRepo(repo.Dir, "", "")
+	require.NoError(t, err)
+	for _, output := range []string{"High: missing cancellation check", "No issues found."} {
+		job, err := db.EnqueueJob(storage.EnqueueOpts{RepoID: owner.ID, GitRef: base + ".." + head, JobType: storage.JobTypeRange, Source: storage.JobSourcePostCommit, Agent: "test"})
+		require.NoError(t, err)
+		_, err = db.ClaimJob("worker")
+		require.NoError(t, err)
+		require.NoError(t, testutil.CompleteReviewFixture(db, job.ID, "worker", "", output))
+	}
+	server := daemon.NewServer(db, config.DefaultConfig(), "")
+	t.Cleanup(func() { _ = server.Close() })
+	daemonFromHandler(t, server.Handler())
+	client, err := daemon.NewHTTPClientFromRuntime(t.Context())
+	require.NoError(t, err)
+	review, err := findFailedReviewForBranch(t.Context(), client, repo.Dir, base, []string{first, head}, nil)
+	require.NoError(t, err)
+	require.NotNil(t, review)
+	assert.Contains(t, review.Output, "missing cancellation check")
 }

@@ -352,7 +352,14 @@ func (state *mockRefineState) handleJobs(w http.ResponseWriter, r *http.Request)
 	}
 	state.mu.Lock()
 	var jobs []storage.ReviewJob
+	q := r.URL.Query()
 	for _, job := range state.jobs {
+		if status := q.Get("status"); status != "" && status != string(job.Status) {
+			continue
+		}
+		if ref := q.Get("git_ref"); ref != "" && ref != job.GitRef {
+			continue
+		}
 		jobs = append(jobs, *job)
 	}
 	state.mu.Unlock()
