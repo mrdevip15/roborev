@@ -897,7 +897,7 @@ func runFixAgent(cmd *cobra.Command, repoPath, agentName, model, reasoning, prom
 		fmtr.Flush()
 	}
 	if err != nil {
-		return "", err
+		return report, err
 	}
 
 	if !quiet {
