@@ -4756,3 +4756,22 @@ func TestFixBackupAgent(t *testing.T) {
 		})
 	}
 }
+
+func TestFixOpenSkipsNewlyClosedReview(t *testing.T) {
+	repo := createTestRepo(t, map[string]string{"f.txt": "x"})
+	job := storage.ReviewJob{ID: 10, Branch: repo.Run("branch", "--show-current"), RepoPath: repo.Dir, Status: storage.JobStatusDone, JobType: storage.JobTypeReview, Verdict: new("F")}
+	var calls atomic.Int32
+	newMockDaemonBuilder(t).WithHandler("/api/jobs", func(w http.ResponseWriter, r *http.Request) {
+		j := job
+		if r.URL.Query().Get("id") != "" {
+			j.Closed = new(true)
+		}
+		writeJobs(w, []storage.ReviewJob{j})
+	}).WithHandler("/api/review", func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		writeJSON(w, findingsReview)
+	}).Build()
+	_, err := runFixOpenIn(t, repo.Dir, "", false, false, false, fixOptions{agentName: "test"})
+	require.NoError(t, err)
+	assert.Zero(t, calls.Load())
+}

@@ -284,6 +284,7 @@ Examples:
 }
 
 type fixOptions struct {
+	openOnly      bool
 	agentName     string
 	model         string
 	reasoning     string
@@ -796,6 +797,7 @@ func runFixOpen(cmd *cobra.Command, branch string, allBranches, explicitBranch, 
 		return err
 	}
 
+	opts.openOnly = true
 	seen := make(map[int64]bool)
 
 	for {
@@ -1343,6 +1345,9 @@ func fixSingleJob(cmd *cobra.Command, repoRoot string, jobID int64, opts fixOpti
 		return fmt.Errorf("fetch job: %w", err)
 	}
 
+	if opts.openOnly && job.Closed != nil && *job.Closed {
+		return nil
+	}
 	if job.Status != storage.JobStatusDone {
 		return fmt.Errorf("job %d is not complete (status: %s)", jobID, job.Status)
 	}
@@ -1357,6 +1362,9 @@ func fixSingleJob(cmd *cobra.Command, repoRoot string, jobID int64, opts fixOpti
 		return fmt.Errorf("fetch review: %w", err)
 	}
 
+	if opts.openOnly && review.Closed {
+		return nil
+	}
 	if review.IncompletePanel() {
 		if !opts.quiet {
 			cmd.Println(incompletePanelMessage(jobID))
@@ -1623,6 +1631,7 @@ func runFixBatch(cmd *cobra.Command, jobIDs []int64, branch string, allBranches,
 		return processFixBatch(ctx, cmd, roots, jobIDs, batchSize, opts, tracker)
 	}
 
+	opts.openOnly = true
 	seen := make(map[int64]bool)
 	for {
 		newIDs, err := discoverOpenJobIDs(ctx, roots, branch, allBranches, explicitBranch, newestFirst, seen)
@@ -1685,6 +1694,9 @@ func processFixBatch(ctx context.Context, cmd *cobra.Command, roots currentRepoR
 			}
 			continue
 		}
+		if opts.openOnly && job.Closed != nil && *job.Closed {
+			continue
+		}
 		if job.IsGoalReviewJob() {
 			return fmt.Errorf("job %d: goal reviews cannot be fixed as code", id)
 		}
@@ -1711,6 +1723,9 @@ func processFixBatch(ctx context.Context, cmd *cobra.Command, roots currentRepoR
 			if !opts.quiet {
 				cmd.Printf("Warning: skipping job %d: %v\n", id, err)
 			}
+			continue
+		}
+		if opts.openOnly && review.Closed {
 			continue
 		}
 		if review.IncompletePanel() {
