@@ -1044,11 +1044,10 @@ edits), or adding or removing an untracked file that Git doesn't ignore counts
 as a change. Edits to existing untracked files count, too.
 
 Switching to an existing branch before the run ends doesn't count as a fix.
-roborev asks an agent that changes
-nothing to end its report with `NO_CHANGES_MADE`. If you made a commit during
-that run, the review stays open and its comment says the agent didn't make the
-commit. If the agent omits that line, roborev treats your commit as the fix and
-closes the review.
+roborev asks an agent that changes nothing to end its report with
+`NO_CHANGES_MADE`. If you made a commit during that run, the review stays open
+and its comment says the agent didn't make the commit. If the agent omits that
+line, roborev treats your commit as the fix and closes the review.
 
 With `--batch` or `--batch-size`, each batch closes or stays open as a whole. If
 the agent changes anything, roborev closes every review in that batch, including
@@ -1925,7 +1924,6 @@ roborev analyze --list                             # List analysis types
 ```
 
 An empty file argument, such as an unset shell variable in quotes, is an error.
-Use `.` to analyze the current directory.
 
 With `--fix`, the analysis job stays open if the agent makes no changes or
 leaves changes uncommitted without making any commit. If the agent commits only

@@ -461,17 +461,9 @@ func (refs fixRefs) hasNewCommit(ctx context.Context, root, rev string) (bool, e
 	return len(commits) > 0, err
 }
 
-func (refs fixRefs) movedHead(ctx context.Context, root string) string {
+func (refs fixRefs) detectNewCommit(ctx context.Context, root string) (string, error) {
 	head, err := gitrepo.Resolve(ctx, root, "HEAD")
 	if err != nil || head == refs.head {
-		return ""
-	}
-	return head
-}
-
-func (refs fixRefs) detectNewCommit(ctx context.Context, root string) (string, error) {
-	head := refs.movedHead(ctx, root)
-	if head == "" {
 		return "", nil
 	}
 	ok, err := refs.hasNewCommit(ctx, root, head)
@@ -552,10 +544,10 @@ func fixJobDirect(ctx context.Context, params fixJobParams, fixPrompt string) (*
 				if err != nil {
 					return "", err
 				}
-				result, err = params.runAgent(ctx, backup, objective, prompt, out)
 				if switchHead != "" {
 					params.Enqueue(switchHead)
 				}
+				return params.runAgent(ctx, backup, objective, prompt, out)
 			}
 		}
 		return result, err
