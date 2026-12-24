@@ -121,7 +121,7 @@ func TestWaitForAnalysisJob(t *testing.T) {
 
 func TestRunAnalyzeAndFix_Integration(t *testing.T) {
 	setupFastPolling(t)
-	for _, outcome := range []string{"other commit", "retry other commit", "no change", "quiet no change", "unborn no change", "restaged", "first commit", "retry", "snapshot error", "comparison error", "restored", "commit", "quiet commit"} {
+	for _, outcome := range []string{"other commit", "retry other commit", "retry other commit with edits", "no change", "quiet no change", "unborn no change", "restaged", "first commit", "retry", "snapshot error", "comparison error", "restored", "commit", "quiet commit"} {
 		t.Run(outcome, func(t *testing.T) {
 			unborn := outcome == "unborn no change" || outcome == "first commit"
 			committed := outcome == "first commit" || outcome == "commit" || outcome == "quiet commit"
@@ -182,10 +182,13 @@ func TestRunAnalyzeAndFix_Integration(t *testing.T) {
 			agent.RegisterForTest(t, &agent.FakeAgent{NameStr: name, ReviewFn: func(_ context.Context, _, _, prompt string, _ io.Writer) (string, error) {
 				calls++
 				switch outcome {
-				case "retry other commit":
+				case "retry other commit", "retry other commit with edits":
 					if calls == 1 {
 						repo.WriteFile("main.go", "package main\n// fixed\n")
 						return "Edited main.go", nil
+					}
+					if outcome == "retry other commit" {
+						repo.Run("restore", "main.go")
 					}
 					fallthrough
 				case "other commit":
@@ -232,7 +235,7 @@ func TestRunAnalyzeAndFix_Integration(t *testing.T) {
 			output, confirmation := captureStdoutStderr(t, func() {
 				err = runAnalyzeAndFix(cmd, mustParseEndpoint(t, ts.URL), repo.Dir, 99, analyze.GetType("refactor"), opts)
 			})
-			if outcome == "retry" {
+			if outcome == "retry" || outcome == "retry other commit with edits" {
 				require.ErrorContains(t, err, "no fix commit was created")
 				require.Equal(t, 2, calls)
 				assert.Zero(t, state.Closes())

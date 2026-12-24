@@ -42,6 +42,7 @@ func TestRefineAllBranchesRestoresBranchAfterWaitOutage(t *testing.T) {
 	_ = newMockDaemonBuilder(t).
 		WithHandler("/api/jobs", func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Query().Get("id") != "" {
+				assert.NoError(t, os.WriteFile(filepath.Join(repo.Dir, "notes.txt"), []byte("draft"), 0o600))
 				w.WriteHeader(http.StatusServiceUnavailable)
 				return
 			}

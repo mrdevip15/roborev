@@ -692,7 +692,8 @@ func runAnalyzeAndFix(cmd *cobra.Command, ep daemon.DaemonEndpoint, repoRoot str
 			if err == nil && headFinal != headAfter {
 				headAfter = headFinal
 				commitCreated = true
-			} else {
+			}
+			if !commitCreated || config.ReportsNoChanges(report) {
 				after, snapshotErr = git.SnapshotDirtyFiles(ctx, repoRoot)
 				if snapshotErr == nil && len(agentChangedFiles(before, after)) > 0 {
 					return fmt.Errorf("no fix commit was created; review the uncommitted changes (analysis job %d stays open)", jobID)

@@ -1370,7 +1370,7 @@ func TestRefineInterruptedAgent(t *testing.T) {
 		require.NoError(t, err)
 		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 		defer cancel()
-		for _, phase := range []string{"term", "plan", "all", "plan-only"} {
+		for _, phase := range []string{"term", "plan", "all", "plan-only", "checkout"} {
 			cmd := exec.CommandContext(ctx, exe, "-test.run=^TestRefineInterruptedAgent$")
 			cmd.Env = append(os.Environ(), child+"="+phase, "TMPDIR="+t.TempDir())
 			out, err := cmd.CombinedOutput()
@@ -1416,6 +1416,25 @@ func TestRefineInterruptedAgent(t *testing.T) {
 	} else {
 		newRefineHistoryDaemon(t, head)
 	}
+	if os.Getenv(child) == "checkout" {
+		gitPath, err := exec.LookPath("git")
+		require.NoError(t, err)
+		bin := t.TempDir()
+		t.Setenv("ROBOREV_CHECKOUT_DONE", filepath.Join(bin, "done"))
+		wrapper := fmt.Sprintf(`#!/bin/sh
+case " $* " in
+  *" worktree add "*)
+    %q "$@" || exit $?
+    kill -INT %d
+    sleep 0.2
+    touch "$ROBOREV_CHECKOUT_DONE"
+    ;;
+  *) exec %q "$@" ;;
+esac
+`, gitPath, os.Getpid(), gitPath)
+		require.NoError(t, os.WriteFile(filepath.Join(bin, "git"), []byte(wrapper), 0o755))
+		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	}
 	calls := 0
 	const name = "interrupt-refine-test"
 	agent.RegisterForTest(t, &agent.FakeAgent{NameStr: name, ReviewFn: func(ctx context.Context, dir, _, _ string, _ io.Writer) (string, error) {
@@ -1443,7 +1462,12 @@ func TestRefineInterruptedAgent(t *testing.T) {
 	}
 	cmd.SetArgs(args)
 	checkRefineStopped(t, cmd)
-	assert.Equal(t, 1, calls)
+	if os.Getenv(child) == "checkout" {
+		assert.FileExists(t, os.Getenv("ROBOREV_CHECKOUT_DONE"))
+		assert.Zero(t, calls)
+	} else {
+		assert.Equal(t, 1, calls)
+	}
 	assert.Equal(t, 1, strings.Count(repo.Run("worktree", "list", "--porcelain"), "worktree "))
 	if allBranches {
 		assert.Equal(t, "main", repo.Run("branch", "--show-current"))

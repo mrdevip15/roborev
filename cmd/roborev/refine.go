@@ -1496,7 +1496,7 @@ func runRefineAllBranches(
 			}
 			if waitAbandoned(ctx, err) {
 				// Stay on this branch, since a checkout could carry uncommitted changes along.
-				if !git.IsWorkingTreeClean(repoPath) {
+				if errors.Is(err, errRefineStopped) && !git.IsWorkingTreeClean(repoPath) {
 					return err
 				}
 				waitErr = err
@@ -1891,7 +1891,7 @@ type refineSubmoduleSnapshot struct {
 }
 
 func createRefineWorktreeAtRef(ctx context.Context, repoPath, ref string) (*gitworktree.Worktree, error) {
-	return gitworktree.Create(ctx, repoPath, ref, gitworktree.Options{
+	return gitworktree.Create(context.WithoutCancel(ctx), repoPath, ref, gitworktree.Options{
 		Prefix:         "roborev-worktree-",
 		InitSubmodules: true,
 		PullLFS:        true,

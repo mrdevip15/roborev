@@ -853,9 +853,7 @@ func (a *ClaudeAgent) runSchema(
 		Output:       out,
 		StreamStdout: true,
 	})
-	// ErrWaitDelay means the command succeeded but a descendant kept a
-	// pipe open. Still require a complete schema result below.
-	if res.RunErr != nil && (res.CtxErr != nil || !errors.Is(res.RunErr, exec.ErrWaitDelay)) {
+	if res.RunErr != nil {
 		return nil, a.schemaWaitError(res.RunErr, []byte(res.Stdout), res.Stderr)
 	}
 	return parseClaudeClassifyStream(strings.NewReader(res.Stdout))

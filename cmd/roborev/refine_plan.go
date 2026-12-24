@@ -181,7 +181,7 @@ func planRefineReviewAtTarget(
 	}()
 	planningRepoPath := repoPath
 	if opts.allBranches {
-		worktree, createErr := gitworktree.Create(ctx, repoPath, target, gitworktree.Options{
+		worktree, createErr := gitworktree.Create(context.WithoutCancel(ctx), repoPath, target, gitworktree.Options{
 			Prefix: "roborev-refine-plan-context-",
 		})
 		if createErr != nil {
