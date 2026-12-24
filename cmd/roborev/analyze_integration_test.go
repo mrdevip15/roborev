@@ -358,7 +358,6 @@ func TestAnalyzeFixReviewEnqueue(t *testing.T) {
 					assert.NoError(t, json.NewDecoder(r.Body).Decode(&req))
 					queued.Store(&req)
 					if status == http.StatusOK {
-						w.WriteHeader(http.StatusOK)
 						return
 					}
 					http.Error(w, "review rejected", status)
@@ -383,6 +382,7 @@ func TestAnalyzeFixReviewEnqueue(t *testing.T) {
 					return "Edited", nil
 				}
 				repo.CommitFile("main.go", "package main\n// fixed\n", "Apply fix")
+				repo.WriteFile(".git/refs/heads/broken", "1111111111111111111111111111111111111111\n")
 				return "Done", nil
 			}})
 			cmd, output := newTestCmd(t)

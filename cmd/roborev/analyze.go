@@ -672,7 +672,7 @@ func runAnalyzeAndFix(cmd *cobra.Command, ep daemon.DaemonEndpoint, repoRoot str
 	}
 
 	result := &fixJobResult{}
-	if _, err := refs.recordCall(ctx, repoRoot, report, result, nil); err != nil {
+	if _, err := refs.recordCall(ctx, repoRoot, report, result, nil); err != nil && !result.CommitCreated {
 		return err
 	}
 	declined := config.ReportsNoChanges(report)
@@ -693,7 +693,7 @@ func runAnalyzeAndFix(cmd *cobra.Command, ep daemon.DaemonEndpoint, repoRoot str
 			}
 			report = combinedFixReports(report, retry)
 			_, err = refs.recordCall(ctx, repoRoot, retry, result, nil)
-			if err != nil {
+			if err != nil && !result.CommitCreated {
 				return err
 			}
 			if !result.CommitCreated {
