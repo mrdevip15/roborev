@@ -4760,21 +4760,15 @@ func TestFixBackupAgent(t *testing.T) {
 func TestFixOpenSkipsNewlyClosedReview(t *testing.T) {
 	repo := createTestRepo(t, map[string]string{"f.txt": "x"})
 	job := storage.ReviewJob{ID: 10, Branch: repo.Run("branch", "--show-current"), RepoPath: repo.Dir, Status: storage.JobStatusDone, JobType: storage.JobTypeReview, Verdict: new("F")}
-	var calls atomic.Int32
-	newMockDaemonBuilder(t).WithHandler("/api/jobs", func(w http.ResponseWriter, r *http.Request) {
-		j := job
-		if r.URL.Query().Get("id") != "" {
-			j.Closed = new(true)
-		}
-		writeJobs(w, []storage.ReviewJob{j})
-	}).WithHandler("/api/review", func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
-		writeJSON(w, findingsReview)
+	jobs := &fixJobsAPI{pages: [][]storage.ReviewJob{{job}}}
+	newMockDaemonBuilder(t).WithHandler("/api/jobs", jobs.handle).WithHandler("/api/review", func(w http.ResponseWriter, r *http.Request) {
+		review := findingsReview
+		review.Closed = true
+		writeJSON(w, review)
 	}).Build()
 	out, err := runFixOpenIn(t, repo.Dir, "", false, false, false, fixOptions{agentName: "test"})
 	require.NoError(t, err)
 	assert.Contains(t, out, "Skipping job 10 (review closed)")
-	assert.Zero(t, calls.Load())
 }
 
 func TestFixCandidatesIncludeDefaultBranchReviews(t *testing.T) {
@@ -4841,4 +4835,25 @@ func TestFixDefaultBranchReviewRequiresLocalCommit(t *testing.T) {
 	ids, err := discoverOpenJobIDs(t.Context(), currentRepoRoots{worktreeRoot: repo.Dir, mainRepoRoot: repo.Dir}, "", true, false, false, nil)
 	require.NoError(t, err)
 	assert.Equal(t, []int64{1}, ids)
+}
+
+func TestFixBatchContinuesAfterMissingReview(t *testing.T) {
+	repo := createTestRepo(t, map[string]string{"f": "x"})
+	tester := agent.NewTestAgent()
+	jobs := &fixJobsAPI{}
+	var reads atomic.Int32
+	newMockDaemonBuilder(t).WithHandler("/api/jobs", jobs.handle).WithHandler("/api/review", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("job_id") == "10" && reads.Add(1) == 2 {
+			http.Error(w, "missing", http.StatusNotFound)
+			return
+		}
+		writeJSON(w, findingsReview)
+	}).Build()
+	cmd, out := newTestCmd(t)
+	roots := currentRepoRoots{worktreeRoot: repo.Dir, mainRepoRoot: repo.Dir}
+	tracker := &fixSessionTracker{base: tester, out: io.Discard}
+	require.NoError(t, processFixBatch(t.Context(), cmd, roots, []int64{10, 20}, 1, fixOptions{openOnly: true, agentName: "test"}, tracker))
+	assert.Len(t, tester.Calls(), 1)
+	assert.Contains(t, out.String(), "Warning: skipping job 10:")
+	assert.Contains(t, out.String(), "Batch 2/2 (jobs 20)")
 }

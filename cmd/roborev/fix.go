@@ -1367,9 +1367,6 @@ func fixSingleJob(cmd *cobra.Command, repoRoot string, jobID int64, opts fixOpti
 		return fmt.Errorf("fetch job: %w", err)
 	}
 
-	if opts.skipClosed(cmd, jobID, job.Closed != nil && *job.Closed) {
-		return nil
-	}
 	if job.Status != storage.JobStatusDone {
 		return fmt.Errorf("job %d is not complete (status: %s)", jobID, job.Status)
 	}
@@ -1716,9 +1713,6 @@ func processFixBatch(ctx context.Context, cmd *cobra.Command, roots currentRepoR
 			}
 			continue
 		}
-		if opts.skipClosed(cmd, id, job.Closed != nil && *job.Closed) {
-			continue
-		}
 		if job.IsGoalReviewJob() {
 			return fmt.Errorf("job %d: goal reviews cannot be fixed as code", id)
 		}
@@ -1838,7 +1832,13 @@ func processFixBatch(ctx context.Context, cmd *cobra.Command, roots currentRepoR
 			for _, entry := range batch {
 				review, err := fetchReview(ctx, batchAddr, entry.jobID)
 				if err != nil {
-					return fmt.Errorf("refresh review %d: %w", entry.jobID, err)
+					if daemon.IsDaemonAccessError(err) || opts.planOnly {
+						return fmt.Errorf("refresh review %d: %w", entry.jobID, err)
+					}
+					if !opts.quiet {
+						cmd.Printf("Warning: skipping job %d: %v\n", entry.jobID, err)
+					}
+					continue
 				}
 				if !opts.skipClosed(cmd, entry.jobID, review.Closed) {
 					entry.review = review
