@@ -3345,7 +3345,7 @@ func (s *Server) humaEnqueue(
 		}
 	}
 	if req.ReviewSettings == nil && branchToCheck != "" &&
-		isBranchExcluded(checkoutRoot, repoCfg, branchToCheck, req.Source) {
+		isBranchExcluded(repoCfg, branchToCheck, req.Source) {
 		return rawJSONOutput(http.StatusOK, EnqueueSkippedResponse{
 			Skipped: true,
 			Reason: fmt.Sprintf(
@@ -3427,7 +3427,7 @@ func (s *Server) humaEnqueue(
 			ctx, checkoutRoot, descriptor.sessionSHA,
 		); inferred != "" {
 			if req.ReviewSettings == nil && isBranchExcluded(
-				checkoutRoot, repoCfg, inferred, req.Source,
+				repoCfg, inferred, req.Source,
 			) {
 				return rawJSONOutput(http.StatusOK, EnqueueSkippedResponse{
 					Skipped: true,
@@ -3556,13 +3556,13 @@ func (s *Server) humaEnqueue(
 // PostCommitBranchExcluded applies the same exclusions as a post-commit review.
 func PostCommitBranchExcluded(root, branch string) bool {
 	cfg, _ := config.LoadRepoConfig(root)
-	return isBranchExcluded(root, cfg, branch, storage.JobSourcePostCommit)
+	return isBranchExcluded(cfg, branch, storage.JobSourcePostCommit)
 }
 
 func isBranchExcluded(
-	repoPath string, repoCfg *config.RepoConfig, branch, source string,
+	repoCfg *config.RepoConfig, branch, source string,
 ) bool {
-	if config.IsBranchExcluded(repoPath, branch) {
+	if repoCfg != nil && slices.Contains(repoCfg.ExcludedBranches, branch) {
 		return true
 	}
 	if source != storage.JobSourcePostCommit || repoCfg == nil ||
