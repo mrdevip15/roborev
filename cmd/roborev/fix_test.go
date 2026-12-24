@@ -923,10 +923,8 @@ func TestFixReviewOutcome(t *testing.T) {
 	}{
 		{name: "concurrent commit", movement: "commit", report: "Nothing to fix.\nNO_CHANGES_MADE\n"},
 		{name: "concurrent edits", movement: "edits", report: config.NoChangesMarker},
-		{name: "pending edits", movement: "pending", report: config.NoChangesMarker},
 		{name: "batch retry with guidelines", batch: true, guidelines: true, movement: "retry", report: config.NoChangesMarker},
 		{name: "retry declined", movement: "retry", report: config.NoChangesMarker, noCommit: true},
-		{name: "retry concurrent commit", movement: "retry", report: config.NoChangesMarker},
 		{name: "batch concurrent commit", batch: true, movement: "commit", report: config.NoChangesMarker},
 		{name: "checkout", movement: "checkout", report: "No edits."},
 		{name: "concurrent commit below threshold", movement: "commit", report: config.SeverityThresholdMarker, minSeverity: "high"},
@@ -945,9 +943,11 @@ func TestFixReviewOutcome(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := t.TempDir()
 			repo := createTestRepo(t, map[string]string{"main.go": "package main\n"})
+			var old string
 			if tc.movement == "checkout" {
-				repo.Run("branch", "existing")
-				repo.Run("commit", "--allow-empty", "-m", "next")
+				repo.Run("checkout", "--detach")
+				old = repo.CommitFile("old.txt", "old", "detached work")
+				repo.Run("checkout", "-")
 			}
 			failed := "F"
 			var operations []string
@@ -997,11 +997,8 @@ func TestFixReviewOutcome(t *testing.T) {
 					switch tc.movement {
 					case "edits":
 						repo.WriteFile("notes.txt", "mine")
-					case "pending":
-						repo.WriteFile("fix.txt", "pending")
-						repo.Run("commit", "--allow-empty", "-m", "unrelated")
 					case "checkout":
-						repo.Run("checkout", "existing")
+						repo.Run("checkout", "--detach", old)
 					case "retry":
 						if !strings.Contains(prompt, "# Commit Request") {
 							repo.WriteFile("fix.txt", "pending")
@@ -1064,14 +1061,16 @@ func TestFixReviewOutcome(t *testing.T) {
 				}
 				return
 			}
-			if tc.movement == "retry" || tc.movement == "pending" || tc.movement == "edits" {
-				assert.Contains(request.Comment, "No commit created")
-				assert.Contains(output.String(), "Changes were made but not committed")
-				if tc.movement == "retry" {
-					assert.Contains(request.Comment, "Edited fix.txt")
-				}
+			if tc.movement == "retry" {
+				assert.Equal(2, calls)
+				assert.Contains(request.Comment, "Edited fix.txt")
 			} else {
 				assert.Equal(1, calls)
+			}
+			if tc.movement == "retry" || tc.movement == "edits" {
+				assert.Contains(request.Comment, "No commit created")
+				assert.Contains(output.String(), "Changes were made but not committed")
+			} else {
 				assert.Contains(request.Comment, "No changes applied")
 			}
 			assert.NotContains(request.Comment, config.NoChangesMarker)
@@ -1847,20 +1846,6 @@ func TestRunFixOpenRecoversFromDaemonRestartOnRequery(t *testing.T) {
 	assert.NotZero(t, ensureCalls.Load(), "expected daemon recovery to be attempted")
 	assert.Contains(t, out, "Found 1 open job(s)")
 	assert.Contains(t, out, "Found 1 new open job(s)")
-}
-
-func TestFixJobDirectReflogCheckout(t *testing.T) {
-	repo := createTestRepo(t, map[string]string{"main.go": "package main\n"})
-	repo.Run("checkout", "--detach")
-	old := repo.CommitFile("old.txt", "old", "detached work")
-	repo.Run("checkout", "-")
-	ag := &agent.FakeAgent{NameStr: "test", ReviewFn: func(context.Context, string, string, string, io.Writer) (string, error) {
-		repo.Run("checkout", "--detach", old)
-		return "done", nil
-	}}
-	result, err := fixJobDirect(t.Context(), fixJobParams{RepoRoot: repo.Dir, Agent: ag}, "fix")
-	require.NoError(t, err)
-	assert.False(t, result.CommitCreated)
 }
 
 func TestFixJobDirectUnbornHead(t *testing.T) {

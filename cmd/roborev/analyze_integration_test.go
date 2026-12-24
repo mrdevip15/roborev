@@ -122,7 +122,7 @@ func TestWaitForAnalysisJob(t *testing.T) {
 
 func TestRunAnalyzeAndFix_Integration(t *testing.T) {
 	setupFastPolling(t)
-	for _, outcome := range []string{"concurrent edits", "other commit", "failed retry other commit", "checkout", "no change", "quiet no change", "unborn no change", "restaged", "first commit", "retry", "snapshot error", "comparison error", "restored", "commit", "quiet commit"} {
+	for _, outcome := range []string{"concurrent edits", "other commit", "failed retry other commit", "no change", "quiet no change", "unborn no change", "restaged", "first commit", "retry", "snapshot error", "comparison error", "restored", "commit", "quiet commit"} {
 		t.Run(outcome, func(t *testing.T) {
 			unborn := outcome == "unborn no change" || outcome == "first commit"
 			committed := outcome == "first commit" || outcome == "commit" || outcome == "quiet commit"
@@ -137,10 +137,6 @@ func TestRunAnalyzeAndFix_Integration(t *testing.T) {
 			var before string
 			if !unborn {
 				before = repo.CommitFile("main.go", "package main\n", "initial")
-			}
-			if outcome == "checkout" {
-				repo.Run("branch", "existing")
-				repo.Run("commit", "--allow-empty", "-m", "next")
 			}
 			var comment string
 			if outcome == "restored" {
@@ -203,9 +199,6 @@ func TestRunAnalyzeAndFix_Integration(t *testing.T) {
 						return "No edits.\nNO_CHANGES_MADE", errors.New("quota exceeded")
 					}
 					return "No edits.\nNO_CHANGES_MADE", nil
-				case "checkout":
-					repo.Run("checkout", "existing")
-					return "No edits.", nil
 				}
 				if outcome == "restaged" {
 					repo.Run("add", "main.go")
@@ -272,13 +265,6 @@ func TestRunAnalyzeAndFix_Integration(t *testing.T) {
 			} else {
 				require.NoError(t, err)
 				require.Equal(t, 1, calls)
-			}
-			if outcome == "checkout" {
-				assert.Zero(t, state.Closes())
-				assert.Zero(t, atomic.LoadInt32(&state.EnqueueCount))
-				assert.Empty(t, comment)
-				assert.NotContains(t, confirmation, "HEAD moved")
-				return
 			}
 			if outcome == "other commit" || outcome == "failed retry other commit" {
 				assert.Zero(t, state.Closes())

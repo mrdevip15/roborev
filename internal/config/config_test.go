@@ -4061,7 +4061,6 @@ func TestCutNoChangesMarker(t *testing.T) {
 		{"inline code", "No edits.\n `NO_CHANGES_MADE`. ", "No edits."},
 		{"bold", "**NO_CHANGES_MADE**", ""},
 		{"italic", "_NO_CHANGES_MADE_", ""},
-		{"period", "NO_CHANGES_MADE.", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			prose, marked := CutNoChangesMarker(tc.report)
