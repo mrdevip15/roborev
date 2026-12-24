@@ -38,6 +38,7 @@ func TestRefineSkipTrivialRereview(t *testing.T) {
 		})
 	}
 }
+
 func runTrivialReviewCase(t *testing.T, enabled, requested bool) {
 	originalUnsafe := agent.AllowUnsafeAgents()
 	t.Cleanup(func() { agent.SetAllowUnsafeAgents(originalUnsafe) })
