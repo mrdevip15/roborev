@@ -922,6 +922,7 @@ func TestFixReviewOutcome(t *testing.T) {
 		quiet, commentFails, hook           bool
 	}{
 		{name: "concurrent commit", movement: "commit", report: "Nothing to fix.\nNO_CHANGES_MADE\n"},
+		{name: "timestamp", movement: "commit", report: "[07:53] NO_CHANGES_MADE"},
 		{name: "inline code", movement: "commit", report: "No edits.\n `NO_CHANGES_MADE`. "},
 		{name: "bold", movement: "commit", report: "**NO_CHANGES_MADE**"},
 		{name: "italic", movement: "commit", report: "_NO_CHANGES_MADE_"},
@@ -1079,7 +1080,12 @@ func TestFixReviewOutcome(t *testing.T) {
 			} else {
 				assert.Contains(request.Comment, "No changes applied")
 			}
-			assert.Contains(request.Comment, strings.TrimSpace(tc.report))
+			assert.NotContains(request.Comment, config.NoChangesMarker)
+			if !strings.Contains(tc.report, config.NoChangesMarker) {
+				assert.Contains(request.Comment, strings.TrimSpace(tc.report))
+			} else if prose, _, ok := strings.Cut(tc.report, "\n"); ok {
+				assert.Contains(request.Comment, prose)
+			}
 			if tc.movement == "checkout" {
 				assert.NotContains(request.Comment, "HEAD moved")
 				assert.NotContains(output.String(), "HEAD moved")
@@ -4662,7 +4668,7 @@ func (a *resumableFixPrimary) WithSessionID(id string) agent.Agent {
 }
 
 func TestFixBackupAgent(t *testing.T) {
-	for _, mode := range []string{"missing backup", "rewrite config", "primary committed", "batch", "commit retry fails", "partial retry", "partial commit", "both commit", "both fail", "resume session", "cancel", "plan", "dirty plan"} {
+	for _, mode := range []string{"missing backup", "rewrite config", "concurrent commit", "primary committed", "batch", "commit retry fails", "partial retry", "partial commit", "both commit", "both fail", "resume session", "cancel", "plan", "dirty plan"} {
 		t.Run(mode, func(t *testing.T) {
 			repo := newPlanTestRepo(t, map[string]string{"source.go": "package source\n"})
 			var queued []string
@@ -4699,6 +4705,8 @@ func TestFixBackupAgent(t *testing.T) {
 				switch mode {
 				case "rewrite config":
 					repo.WriteFiles(map[string]string{".roborev.toml": `fix_backup_agent = "missing-backup"`})
+				case "concurrent commit":
+					repo.Run("commit", "--allow-empty", "-m", "unrelated")
 				case "primary committed":
 					repo.Run("commit", "--allow-empty", "-m", "Completed fix")
 				case "partial commit", "both commit":
@@ -4737,6 +4745,9 @@ func TestFixBackupAgent(t *testing.T) {
 				if mode == "plan" && len(backup) == 1 {
 					return "Check cancellation", nil
 				}
+				if mode == "concurrent commit" {
+					return config.NoChangesMarker, nil
+				}
 				if mode == "primary committed" {
 					return "already fixed", nil
 				}
@@ -4769,6 +4780,11 @@ func TestFixBackupAgent(t *testing.T) {
 			}
 			err := fixSingleJob(cmd, repo.Dir, 7, opts, tracker)
 			switch mode {
+			case "concurrent commit":
+				require.NoError(t, err)
+				require.Len(t, backup, 1)
+				assert.Zero(t, state.Closes())
+				assert.Empty(t, queued)
 			case "missing backup":
 				require.ErrorContains(t, err, "quota exceeded")
 				assert.Contains(t, out.String(), "backup agent codex unavailable")

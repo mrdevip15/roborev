@@ -485,14 +485,14 @@ func (refs fixRefs) detectNewCommit(ctx context.Context, root string) (string, e
 }
 
 func combinedFixReports(initial, retry string) string {
-	if strings.TrimSpace(retry) == "" {
+	if retry, _ = config.CutNoChangesMarker(retry); retry == "" {
 		return initial
 	}
-	if strings.TrimSpace(initial) == "" {
+	if initial, _ = config.CutNoChangesMarker(initial); initial == "" {
 		return retry
 	}
-	return "Initial fix report:\n" + strings.TrimSpace(initial) +
-		"\n\nCommit retry report:\n" + strings.TrimSpace(retry)
+	return "Initial fix report:\n" + initial +
+		"\n\nCommit retry report:\n" + retry
 }
 
 func otherCommitMessage(sha string) string {
@@ -552,10 +552,10 @@ func fixJobDirect(ctx context.Context, params fixJobParams, fixPrompt string) (*
 				if err != nil {
 					return "", err
 				}
-				if switchHead != "" {
+				result, err = params.runAgent(ctx, backup, objective, prompt, out)
+				if switchHead != "" && (err != nil || !config.ReportsNoChanges(result)) {
 					params.Enqueue(switchHead)
 				}
-				return params.runAgent(ctx, backup, objective, prompt, out)
 			}
 		}
 		return result, err
@@ -572,7 +572,7 @@ func fixJobDirect(ctx context.Context, params fixJobParams, fixPrompt string) (*
 		if err != nil {
 			return nil, "", err
 		}
-		if sha != "" && sha != switchHead && config.ReportsNoChanges(report) {
+		if sha != "" && config.ReportsNoChanges(report) {
 			otherCommit = sha
 			refs.head = sha
 			sha = ""
@@ -2282,7 +2282,7 @@ func buildFixOutcomeResponse(
 		response += "\n" + otherCommitMessage(result.OtherCommit)
 	}
 	if includeReport {
-		if report := strings.TrimSpace(result.AgentOutput); report != "" {
+		if report, _ := config.CutNoChangesMarker(result.AgentOutput); report != "" {
 			response += "\n\nAgent report:\n" + report
 		}
 	}
@@ -2300,7 +2300,7 @@ func buildBatchFixOutcomeResponse(
 	if result.CommitCreated {
 		response += fmt.Sprintf(" (commit: %s)", gitrepo.ShortSHA(result.NewCommitSHA))
 	}
-	if report := strings.TrimSpace(result.AgentOutput); report != "" {
+	if report, _ := config.CutNoChangesMarker(result.AgentOutput); report != "" {
 		response += "\n\nAgent report:\n" + report
 	}
 	return response

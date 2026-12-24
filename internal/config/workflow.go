@@ -167,9 +167,18 @@ const NoChangesMarker = "NO_CHANGES_MADE"
 const NoChangesInstruction = "If you edited no files and made no commit, end your report with a line containing only " + NoChangesMarker + ". If other instructions tell you to output only a severity marker, output that marker alone.\n"
 
 func ReportsNoChanges(report string) bool {
+	_, marked := CutNoChangesMarker(report)
+	return marked || IsMarkerOnlyOutput(report)
+}
+
+// CutNoChangesMarker returns the report prose and whether it ended with the no-change marker.
+func CutNoChangesMarker(report string) (string, bool) {
 	report = strings.TrimSpace(report)
-	line := report[strings.LastIndexByte(report, '\n')+1:]
-	return strings.Trim(line, " \t.`*_") == NoChangesMarker || IsMarkerOnlyOutput(report)
+	start := strings.LastIndexByte(report, '\n') + 1
+	if strings.Trim(StripTimestampPrefix(report[start:]), " \t.`*_") == NoChangesMarker {
+		return strings.TrimSpace(report[:start]), true
+	}
+	return report, false
 }
 
 // timestampPrefix matches a bracketed time or date-time at the start of a
