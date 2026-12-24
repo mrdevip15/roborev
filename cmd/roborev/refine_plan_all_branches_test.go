@@ -170,7 +170,7 @@ func TestRefineDiscoversReviewsAcrossClones(t *testing.T) {
 	daemonFromHandler(t, server.Handler())
 	client, err := daemon.NewHTTPClientFromRuntime(t.Context())
 	require.NoError(t, err)
-	review, err := findFailedReviewForBranch(t.Context(), client, repo.Dir, "", []string{head}, nil)
+	review, err := findFailedReviewForBranch(t.Context(), client, repo.Dir, []string{head}, nil)
 	require.NoError(t, err)
 	require.NotNil(t, review)
 	require.Equal(t, want, review.JobID)
@@ -293,34 +293,33 @@ func TestRefineFindsFailureBehindPass(t *testing.T) {
 	daemonFromHandler(t, server.Handler())
 	client, err := daemon.NewHTTPClientFromRuntime(t.Context())
 	require.NoError(t, err)
-	review, err := findFailedReviewForBranch(t.Context(), client, repo.Dir, "", []string{sha}, nil)
+	review, err := findFailedReviewForBranch(t.Context(), client, repo.Dir, []string{sha}, nil)
 	require.NoError(t, err)
 	require.NotNil(t, review)
 	assert.Equal(t, first, review.JobID)
 }
 
-func TestRefineFindsDefaultBranchRange(t *testing.T) {
+func TestRefineFindsRangeByEndpoint(t *testing.T) {
 	repo := createTestRepo(t, map[string]string{"f.txt": "x"})
 	base := repo.HeadSHA()
 	head := repo.CommitFile("f.txt", "y", "change")
-	newMockDaemonBuilder(t).WithHandler("/api/jobs", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("git_ref") != "" {
-			writeJobs(w, nil)
-			return
-		}
-		writeJobs(w, []storage.ReviewJob{
-			{ID: 2, GitRef: base + ".." + head, JobType: storage.JobTypeRange, Source: storage.JobSourceCIBranch, Verdict: new("F")},
-			{ID: 1, GitRef: base + "..." + head, JobType: storage.JobTypeRange, Verdict: new("F")},
+	for _, job := range []storage.ReviewJob{
+		{ID: 2, GitRef: base + ".." + head, JobType: storage.JobTypeRange, Source: storage.JobSourceCIBranch, Verdict: new("F")},
+		{ID: 1, GitRef: base + "..." + head, JobType: storage.JobTypeRange, Verdict: new("F")},
+	} {
+		t.Run(job.GitRef, func(t *testing.T) {
+			newMockDaemonBuilder(t).WithHandler("/api/jobs", func(w http.ResponseWriter, r *http.Request) {
+				writeJobs(w, []storage.ReviewJob{job})
+			}).WithHandler("/api/review", func(w http.ResponseWriter, r *http.Request) {
+				writeJSON(w, findingsReview)
+			}).Build()
+			client, err := daemon.NewHTTPClientFromRuntime(t.Context())
+			require.NoError(t, err)
+			review, err := findFailedReviewForBranch(t.Context(), client, repo.Dir, []string{head}, nil)
+			require.NoError(t, err)
+			require.NotNil(t, review)
 		})
-	}).WithHandler("/api/review", func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "2", r.URL.Query().Get("job_id"))
-		writeJSON(w, findingsReview)
-	}).Build()
-	client, err := daemon.NewHTTPClientFromRuntime(t.Context())
-	require.NoError(t, err)
-	review, err := findFailedReviewForBranch(t.Context(), client, repo.Dir, "", []string{head}, nil)
-	require.NoError(t, err)
-	require.NotNil(t, review)
+	}
 }
 
 func TestRefinePendingBehindCompletedReview(t *testing.T) {
@@ -400,7 +399,7 @@ func TestRefineFindsBranchHookFailureBehindPass(t *testing.T) {
 	daemonFromHandler(t, server.Handler())
 	client, err := daemon.NewHTTPClientFromRuntime(t.Context())
 	require.NoError(t, err)
-	review, err := findFailedReviewForBranch(t.Context(), client, repo.Dir, base, []string{first, head}, nil)
+	review, err := findFailedReviewForBranch(t.Context(), client, repo.Dir, []string{first, head}, nil)
 	require.NoError(t, err)
 	require.NotNil(t, review)
 	assert.Contains(t, review.Output, "missing cancellation check")

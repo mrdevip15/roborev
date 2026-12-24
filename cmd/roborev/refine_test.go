@@ -381,7 +381,7 @@ func TestFindFailedReviewForBranch(t *testing.T) {
 				}
 				writeJobs(w, jobs)
 			}).Build()
-			found, err := findFailedReviewForBranch(t.Context(), client, t.TempDir(), "", tt.commits, tt.skip)
+			found, err := findFailedReviewForBranch(t.Context(), client, t.TempDir(), tt.commits, tt.skip)
 
 			if len(tt.wantErrs) > 0 {
 				require.Error(t, err)

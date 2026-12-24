@@ -624,7 +624,7 @@ func runRefine(ctx context.Context, runCtx RunContext, opts refineOptions) error
 		// Only search for a new failed review if we don't have one to work on
 		// (either first iteration, or previous fix passed).
 		if currentFailedReview == nil {
-			currentFailedReview, err = findFailedReviewForBranch(ctx, client, repoPath, mergeBase, reviewCommits, skippedReviews)
+			currentFailedReview, err = findFailedReviewForBranch(ctx, client, repoPath, reviewCommits, skippedReviews)
 			if err != nil {
 				return fmt.Errorf("error finding reviews: %w", err)
 			}
@@ -1556,7 +1556,7 @@ func resolveAllowUnsafeAgents(flag bool, flagChanged bool, cfg *config.Config) b
 // Iterates oldest to newest so earlier commits are fixed before later ones.
 // Passing reviews are closed automatically.
 // Reviews in the skip set are ignored (used for reviews we've given up on this run).
-func findFailedReviewForBranch(ctx context.Context, client daemon.Client, repoPath, mergeBase string, commits []string, skip map[int64]bool) (*storage.Review, error) {
+func findFailedReviewForBranch(ctx context.Context, client daemon.Client, repoPath string, commits []string, skip map[int64]bool) (*storage.Review, error) {
 	jobs, err := queryOpenJobMetadata(ctx, refineMainRoot(ctx, repoPath), "", generated.ListJobsQuery{SharedHistory: new(true), IncludeFindings: new(generated.ListJobsQueryIncludeFindingsTrue)})
 	if err != nil {
 		return nil, err
@@ -1570,22 +1570,7 @@ func findFailedReviewForBranch(ctx context.Context, client daemon.Client, repoPa
 		byCommit[end] = append(byCommit[end], job)
 	}
 	for _, sha := range commits {
-		var singleRange string
 		for _, job := range byCommit[sha] {
-			// Default-branch CI stores a single commit as first-parent..commit.
-			branchFailure := job.Source == storage.JobSourcePostCommit && *job.Verdict == "F" && job.GitRef == mergeBase+".."+sha
-			if job.GitRef != sha && !branchFailure {
-				if singleRange == "" {
-					base, err := git.CommitBaseCtx(ctx, repoPath, sha)
-					if err != nil {
-						return nil, err
-					}
-					singleRange = base + ".." + sha
-				}
-				if job.GitRef != singleRange {
-					continue
-				}
-			}
 			switch *job.Verdict {
 			case "P":
 				if err := client.MarkReviewClosed(ctx, job.ID); err != nil {
