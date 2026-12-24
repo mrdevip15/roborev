@@ -5,7 +5,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -122,7 +121,7 @@ func TestWaitForAnalysisJob(t *testing.T) {
 
 func TestRunAnalyzeAndFix_Integration(t *testing.T) {
 	setupFastPolling(t)
-	for _, outcome := range []string{"concurrent edits", "other commit", "failed retry other commit", "no change", "quiet no change", "unborn no change", "restaged", "first commit", "retry", "snapshot error", "comparison error", "restored", "commit", "quiet commit"} {
+	for _, outcome := range []string{"other commit", "retry other commit", "no change", "quiet no change", "unborn no change", "restaged", "first commit", "retry", "snapshot error", "comparison error", "restored", "commit", "quiet commit"} {
 		t.Run(outcome, func(t *testing.T) {
 			unborn := outcome == "unborn no change" || outcome == "first commit"
 			committed := outcome == "first commit" || outcome == "commit" || outcome == "quiet commit"
@@ -183,10 +182,7 @@ func TestRunAnalyzeAndFix_Integration(t *testing.T) {
 			agent.RegisterForTest(t, &agent.FakeAgent{NameStr: name, ReviewFn: func(_ context.Context, _, _, prompt string, _ io.Writer) (string, error) {
 				calls++
 				switch outcome {
-				case "concurrent edits":
-					repo.WriteFile("notes.txt", "mine")
-					return "NO_CHANGES_MADE", nil
-				case "failed retry other commit":
+				case "retry other commit":
 					if calls == 1 {
 						repo.WriteFile("main.go", "package main\n// fixed\n")
 						return "Edited main.go", nil
@@ -195,9 +191,6 @@ func TestRunAnalyzeAndFix_Integration(t *testing.T) {
 				case "other commit":
 					assert.Contains(t, prompt, "NO_CHANGES_MADE")
 					repo.Run("commit", "--allow-empty", "-m", "unrelated")
-					if outcome == "failed retry other commit" {
-						return "No edits.\nNO_CHANGES_MADE", errors.New("quota exceeded")
-					}
 					return "No edits.\nNO_CHANGES_MADE", nil
 				}
 				if outcome == "restaged" {
@@ -251,22 +244,13 @@ func TestRunAnalyzeAndFix_Integration(t *testing.T) {
 				assert.Zero(t, state.Closes())
 				return
 			}
-			if outcome == "concurrent edits" {
-				require.NoError(t, err)
-				assert.Equal(t, 1, calls)
-				assert.Zero(t, state.Closes())
-				assert.Zero(t, atomic.LoadInt32(&state.EnqueueCount))
-				return
-			}
-			if outcome == "failed retry other commit" {
-				require.ErrorContains(t, err, "review the uncommitted changes")
-				assert.Contains(t, comment, "Edited main.go")
+			require.NoError(t, err)
+			if outcome == "retry other commit" {
 				require.Equal(t, 2, calls)
 			} else {
-				require.NoError(t, err)
 				require.Equal(t, 1, calls)
 			}
-			if outcome == "other commit" || outcome == "failed retry other commit" {
+			if outcome == "other commit" || outcome == "retry other commit" {
 				assert.Zero(t, state.Closes())
 				assert.Zero(t, atomic.LoadInt32(&state.EnqueueCount))
 				assert.Contains(t, comment, "No edits.")
@@ -382,7 +366,6 @@ func TestAnalyzeFixReviewEnqueue(t *testing.T) {
 					return "Edited", nil
 				}
 				repo.CommitFile("main.go", "package main\n// fixed\n", "Apply fix")
-				repo.WriteFile(".git/refs/heads/broken", "1111111111111111111111111111111111111111\n")
 				return "Done", nil
 			}})
 			cmd, output := newTestCmd(t)
