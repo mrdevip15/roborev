@@ -2414,6 +2414,15 @@ func enqueueIfNeeded(ctx context.Context, serverAddr, repoPath, sha string) erro
 	branchName := gitrepo.CurrentBranch(ctx, repoPath)
 
 	if config.RefineNeedsRangeReview(ctx, repoPath) {
+		// A deferred hook records its tip before a review job exists.
+		if path, err := postCommitBatchStatePath(repoPath); err == nil {
+			if state, _, err := loadPostCommitBatchState(path); err == nil {
+				entry := state.Branches[branchName]
+				if entry.Tip == sha && entry.Checkpoint != sha {
+					return nil
+				}
+			}
+		}
 		client := daemon.NewHTTPClient(getDaemonEndpoint())
 		job, err := client.FindPostCommitRangeReviewForHead(ctx, repoPath, branchName, sha)
 		if err != nil {

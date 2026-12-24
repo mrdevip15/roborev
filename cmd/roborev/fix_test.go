@@ -4842,3 +4842,24 @@ func TestFixDefaultBranchReviewRequiresLocalCommit(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []int64{1}, ids)
 }
+
+func TestEnqueueIfNeededSkipsDeferredHookReview(t *testing.T) {
+	repo := createTestRepo(t, map[string]string{".roborev.toml": "post_commit_batch_size = 3"})
+	head := repo.CommitFile("f", "x", "fix")
+	batch := planPostCommitBatch(t.Context(), repo.Dir, 3, false)
+	require.False(t, batch.Ready)
+	var calls atomic.Int32
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/enqueue" {
+			calls.Add(1)
+			w.WriteHeader(http.StatusCreated)
+			writeJSON(w, map[string]int{"id": 99})
+			return
+		}
+		writeJobs(w, nil)
+	}))
+	defer ts.Close()
+	patchServerAddr(t, ts.URL)
+	require.NoError(t, enqueueIfNeeded(t.Context(), ts.URL, repo.Dir, head))
+	assert.Zero(t, calls.Load())
+}
