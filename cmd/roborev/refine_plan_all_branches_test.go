@@ -349,6 +349,7 @@ func TestRefineListDetachedHistory(t *testing.T) {
 	chdir(t, repo.Dir)
 	newMockDaemonBuilder(t).WithHandler("/api/jobs", func(w http.ResponseWriter, r *http.Request) {
 		writeJobs(w, []storage.ReviewJob{
+			{ID: 4, GitRef: other, Status: storage.JobStatusDone, JobType: storage.JobTypeCompact, Verdict: new("F")},
 			{ID: 3, Branch: "topic", GitRef: other, Status: storage.JobStatusDone, JobType: storage.JobTypeReview, Verdict: new("F")},
 			{ID: 1, Branch: "main", GitRef: base, Status: storage.JobStatusDone, JobType: storage.JobTypeReview, Verdict: new("F")},
 			{ID: 2, Branch: "topic", GitRef: head, Status: storage.JobStatusDone, JobType: storage.JobTypeReview, Verdict: new("F")},
@@ -359,6 +360,7 @@ func TestRefineListDetachedHistory(t *testing.T) {
 	require.NoError(t, runRefineList(cmd, refineOptions{}))
 	assert.Contains(t, out.String(), "Job #2")
 	assert.Contains(t, out.String(), "Job #1")
+	assert.NotContains(t, out.String(), "Job #4")
 	assert.NotContains(t, out.String(), "Job #3")
 }
 
@@ -366,6 +368,7 @@ func TestRefineAllBranchesIgnoresDefaultBranchCI(t *testing.T) {
 	repo := newPlanTestRepo(t, map[string]string{"f": "x"})
 	repo.Run("branch", "-M", "main")
 	base := repo.HeadSHA()
+	repo.CheckoutNewBranch("topic")
 	head := repo.CommitFile("f", "y", "change")
 	chdir(t, repo.Dir)
 	newMockDaemonBuilder(t).WithHandler("/api/jobs", func(w http.ResponseWriter, r *http.Request) {

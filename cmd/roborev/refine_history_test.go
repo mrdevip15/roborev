@@ -299,32 +299,27 @@ func TestRefineWaitStopsAfterOutage(t *testing.T) {
 	assert.Zero(t, d.enqueues)
 }
 
-func TestRefineFixesFailureFoundAfterPassingBranchReview(t *testing.T) {
+func TestRefineReportsSkippedFailureAfterPassingBranchReview(t *testing.T) {
 	repo := newPlanTestRepo(t, map[string]string{"source.go": "package source\n"})
 	base := repo.HeadSHA()
 	initial := repo.CommitFile("next.go", "package source\n", "Add next source")
 	d := newRefineHistoryDaemon(t, initial)
 	d.allowBranchReview = true
-	d.reviews[7].Closed = true
 	d.onReview = func(r *storage.Review) {
 		if r.JobID == 8 {
-			// The older failure opens while the branch review runs.
 			r.VerdictBool = new(1)
-			d.reviews[7].Closed = false
 		}
 	}
-	calls := 0
-	err := runRefineHistoryTest(t, repo, base, 1, &agent.FakeAgent{
-		NameStr: "refine-failure-behind-branch-pass-test",
-		ReviewFn: func(_ context.Context, path, _, _ string, _ io.Writer) (string, error) {
-			calls++
-			require.NoError(t, os.WriteFile(filepath.Join(path, "next.go"), []byte("package source\n// fixed\n"), 0o600))
-			return "Fixed", nil
+	output, err := captureRefineHistoryTest(t, repo, base, 2, &agent.FakeAgent{
+		NameStr: "refine-skipped-failure-test",
+		ReviewFn: func(context.Context, string, string, string, io.Writer) (string, error) {
+			return "No changes", nil
 		},
 	})
-	require.ErrorContains(t, err, "max iterations")
-	assert.Equal(t, 1, calls)
-	assert.True(t, d.reviews[7].Closed)
+	require.NoError(t, err)
+	assert.Contains(t, output, "Skipped reviews: [7]")
+	assert.NotContains(t, output, "Branch is ready")
+	assert.False(t, d.reviews[7].Closed)
 }
 
 func TestRefineBranchWaitStopsAfterOutage(t *testing.T) {
@@ -359,19 +354,25 @@ func TestRefineBranchWaitStopsAfterOutage(t *testing.T) {
 
 func runRefineHistoryTest(t *testing.T, repo *TestGitRepo, base string, rounds int, review agent.Agent) error {
 	t.Helper()
+	_, err := captureRefineHistoryTest(t, repo, base, rounds, review)
+	return err
+}
+
+func captureRefineHistoryTest(t *testing.T, repo *TestGitRepo, base string, rounds int, review agent.Agent) (string, error) {
+	t.Helper()
 	originalUnsafe := agent.AllowUnsafeAgents()
 	t.Cleanup(func() { agent.SetAllowUnsafeAgents(originalUnsafe) })
 	agent.Register(&refineModeGuardAgent{t: t, Agent: review})
 	t.Cleanup(func() { agent.Unregister(review.Name()) })
 	var runErr error
-	captureOutput(t, func() error {
+	output := captureOutput(t, func() error {
 		runErr = runRefine(
 			t.Context(), RunContext{WorkingDir: repo.Dir, PostCommitDelay: time.Millisecond},
 			refineOptions{since: base, agentName: review.Name(), maxIterations: rounds, quiet: true, unsafeFlagChanged: true},
 		)
 		return nil
 	})
-	return runErr
+	return output, runErr
 }
 
 func TestRefineHistoryWithoutPlan(t *testing.T) {

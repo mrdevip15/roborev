@@ -854,23 +854,23 @@ func discoverOpenJobIDs(
 	ctx context.Context, roots currentRepoRoots, branch string,
 	allBranches, explicitBranch, newestFirst bool, seen map[int64]bool,
 ) ([]int64, int, error) {
-	// Filter locally so default-branch reviews reach the HEAD check.
 	filterBranch := ""
 	if explicitBranch {
 		filterBranch = branch
 	}
-	jobs, err := queryOpenJobs(ctx, roots.mainRepoRoot, "")
+	jobs, err := queryOpenJobs(ctx, roots.mainRepoRoot, filterBranch)
 	if err != nil {
 		return nil, 0, err
 	}
 	if !allBranches {
 		jobs = filterReachableJobs(ctx, roots.worktreeRoot, filterBranch, jobs)
 	}
-	jobs, skipped, err := dropOtherCloneJobsMissingHere(ctx, roots, jobs)
+	jobs, err = dropOtherCloneJobsMissingHere(ctx, roots, jobs)
 	if err != nil {
 		return nil, 0, err
 	}
 	var ids []int64
+	skipped := 0
 	var ancestry *git.BranchLineageMatcher
 	for _, j := range jobs {
 		if j.Source == storage.JobSourceCIBranch {
@@ -901,13 +901,12 @@ func discoverOpenJobIDs(
 // checkout's reviews stay even when their commit is gone.
 func dropOtherCloneJobsMissingHere(
 	ctx context.Context, roots currentRepoRoots, jobs []storage.ReviewJob,
-) ([]storage.ReviewJob, int, error) {
-	skipped := 0
+) ([]storage.ReviewJob, error) {
 	here := filepath.ToSlash(filepath.Clean(roots.mainRepoRoot))
 	var status *generated.DaemonStatus
 	var checkErr error
 	jobs = slices.DeleteFunc(jobs, func(job storage.ReviewJob) bool {
-		if checkErr != nil {
+		if checkErr != nil || job.Source == storage.JobSourceCIBranch {
 			return false
 		}
 		if filepath.ToSlash(filepath.Clean(job.RepoPath)) == here {
@@ -928,13 +927,10 @@ func dropOtherCloneJobsMissingHere(
 		}
 		applies, err := otherCloneJobApplies(ctx, roots.worktreeRoot, job)
 		checkErr = err
-		if !applies && job.Source == storage.JobSourceCIBranch {
-			skipped++
-		}
 		return !applies
 	})
 	// A canceled context fails every check, which would look like no jobs.
-	return jobs, skipped, errors.Join(checkErr, ctx.Err())
+	return jobs, errors.Join(checkErr, ctx.Err())
 }
 
 // otherCloneJobApplies reports whether another clone's review applies here. A

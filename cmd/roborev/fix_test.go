@@ -4504,13 +4504,12 @@ func TestDropOtherCloneJobsMatchingPath(t *testing.T) {
 	defer md.Close()
 	roots := currentRepoRoots{mainRepoRoot: repo.Dir, worktreeRoot: repo.Dir}
 	missing := strings.Repeat("a", 40)
-	jobs, skipped, err := dropOtherCloneJobsMissingHere(t.Context(), roots, []storage.ReviewJob{
-		{ID: 1, RepoPath: repo.Dir, GitRef: missing, SourceMachineID: &remote, Source: storage.JobSourceCIBranch},
+	jobs, err := dropOtherCloneJobsMissingHere(t.Context(), roots, []storage.ReviewJob{
+		{ID: 1, RepoPath: repo.Dir, GitRef: missing, SourceMachineID: &remote},
 		{ID: 2, RepoPath: repo.Dir, GitRef: missing, SourceMachineID: &local},
 		{ID: 3, RepoPath: repo.Dir, GitRef: missing},
 	})
 	require.NoError(t, err)
-	assert.Equal(t, 1, skipped)
 	require.Len(t, jobs, 2)
 	assert.Equal(t, int64(2), jobs[0].ID)
 	assert.Equal(t, int64(3), jobs[1].ID)
@@ -4866,9 +4865,10 @@ func TestFixBatchContinuesAfterMissingReview(t *testing.T) {
 func TestFixTopicIncludesDefaultBranchHistory(t *testing.T) {
 	repo := createTestRepo(t, map[string]string{"f": "x"})
 	base := repo.HeadSHA()
-	head := repo.CommitFile("f", "y", "change")
+	repo.Run("branch", "-M", "main")
 	repo.CheckoutNewBranch("topic")
-	job := storage.ReviewJob{ID: 1, Branch: "main", RepoPath: repo.Dir, Source: storage.JobSourceCIBranch, GitRef: base + ".." + head, JobType: storage.JobTypeRange, Verdict: new("F")}
+	head := repo.CommitFile("f", "y", "change")
+	job := storage.ReviewJob{ID: 1, Branch: "main", RepoPath: "/other/clone", Source: storage.JobSourceCIBranch, GitRef: base + ".." + head, JobType: storage.JobTypeRange, Verdict: new("F")}
 	newMockDaemonBuilder(t).WithHandler("/api/jobs", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("branch") == "topic" {
 			writeJobs(w, nil)

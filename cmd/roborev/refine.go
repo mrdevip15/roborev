@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -499,7 +500,34 @@ func runRefine(ctx context.Context, runCtx RunContext, opts refineOptions) error
 	var chainHead string
 	var stall refineStallTracker
 	observeStall := func(review *storage.Review) error {
-		return stall.advise(ctx, client, repoPath, review, opts.stopOnStall)
+		if !stall.observeReview(ctx, repoPath, review) {
+			return nil
+		}
+		files := make([]string, 0, len(stall.previous))
+		for file := range stall.previous {
+			files = append(files, file)
+		}
+		sort.Strings(files)
+		var reasons []string
+		if stall.rounds == 3 {
+			reasons = append(reasons, "three consecutive fix rounds received failing findings in the same or fewer located files")
+		}
+		if stall.severityRounds == 3 {
+			reasons = append(reasons, "three consecutive fix rounds received no fewer High plus Medium findings")
+		}
+		advisory := "Refine advisory: " + strings.Join(reasons, "; ") + "."
+		if len(files) > 0 {
+			advisory += " Located files: " + strings.Join(files, ", ") + "."
+		}
+		advisory += " Change the plan, or split the change into smaller reviewable pieces."
+		fmt.Println(advisory)
+		if err := client.AddComment(ctx, review.JobID, "roborev-refine", advisory); err != nil {
+			fmt.Printf("Warning: failed to save refine advisory: %v\n", err)
+		}
+		if opts.stopOnStall {
+			return fmt.Errorf("refine stalled: review remains open")
+		}
+		return nil
 	}
 	// Track reviews we've given up on this run to avoid re-selecting them
 	skippedReviews := make(map[int64]bool)
@@ -732,14 +760,11 @@ func runRefine(ctx context.Context, runCtx RunContext, opts refineOptions) error
 					return err
 				}
 				if review.Verdict() == "P" {
-					currentFailedReview, err = failureBehindPass(ctx, client, repoPath, reviewCommits, skippedReviews, &stall)
-					if currentFailedReview == nil {
-						return err
-					}
-				} else {
-					fmt.Printf("\nBranch review failed. Addressing findings...\n")
-					currentFailedReview = review
+					reportRefineResult(skippedReviews)
+					return nil
 				}
+				fmt.Printf("\nBranch review failed. Addressing findings...\n")
+				currentFailedReview = review
 			}
 		}
 
@@ -1203,11 +1228,7 @@ func queryRefineFailures(ctx context.Context, root, branch string) ([]storage.Re
 
 // A branch recorded by a review may be absent or point to unrelated work
 // here. Preview and branch discovery must agree before attempting checkout.
-func queryRefineBranchFailures(ctx context.Context, root, branch string) ([]storage.ReviewJob, error) {
-	jobs, err := queryRefineFailures(ctx, root, branch)
-	if err != nil {
-		return nil, err
-	}
+func localRefineFailures(ctx context.Context, root string, jobs []storage.ReviewJob) ([]storage.ReviewJob, error) {
 	eligible := jobs[:0]
 	for _, job := range jobs {
 		if job.Branch != "" && !job.IsDirtyJob() {
@@ -1249,24 +1270,23 @@ func runRefineList(
 	} else if branch == "" {
 		branch = gitrepo.CurrentBranch(ctx, worktreeRoot)
 	}
-	var failed []storage.ReviewJob
+	failed, err := queryRefineFailures(ctx, worktreeRoot, branch)
+	if err != nil {
+		return err
+	}
 	if branch == "" && !opts.allBranches {
-		failed, err = queryRefineFailures(ctx, worktreeRoot, "")
-		if err != nil {
-			return err
-		}
 		matcher, err := git.NewHeadAncestryMatcherCtx(ctx, worktreeRoot, "HEAD")
 		if err != nil {
 			return err
 		}
 		failed = slices.DeleteFunc(failed, func(job storage.ReviewJob) bool {
-			return (job.Branch != "" || job.JobType != storage.JobTypeCompact) && !matcher.Matches(job.GitRef)
+			return !matcher.Matches(job.GitRef)
 		})
 	} else {
-		failed, err = queryRefineBranchFailures(ctx, worktreeRoot, branch)
-	}
-	if err != nil {
-		return err
+		failed, err = localRefineFailures(ctx, worktreeRoot, failed)
+		if err != nil {
+			return err
+		}
 	}
 
 	// Reverse for oldest-first by default (API returns newest first)
@@ -1374,11 +1394,23 @@ func runRefineAllBranches(
 	}
 
 	// Query all open jobs (no branch filter)
-	jobs, err := queryRefineBranchFailures(ctx, repoPath, "")
+	jobs, err := queryRefineFailures(ctx, repoPath, "")
 	if err != nil {
 		return err
 	}
 
+	total := len(jobs)
+	jobs = slices.DeleteFunc(jobs, func(job storage.ReviewJob) bool {
+		return job.Source == storage.JobSourceCIBranch
+	})
+	if skipped := total - len(jobs); skipped > 0 {
+		fmt.Printf("Skipped %d default-branch review(s). To fix them, check out the default branch "+
+			"and run `roborev refine --since <commit>` with a commit before the reviewed ones.\n", skipped)
+	}
+	jobs, err = localRefineFailures(ctx, repoPath, jobs)
+	if err != nil {
+		return err
+	}
 	branchNewest := newestFailurePerBranch(jobs)
 
 	if len(branchNewest) == 0 {
@@ -1494,15 +1526,9 @@ func runRefineAllBranches(
 }
 
 // newestFailurePerBranch returns the newest failed-job timestamp per branch.
-// It leaves out default-branch reviews and says how many.
 func newestFailurePerBranch(jobs []storage.ReviewJob) map[string]time.Time {
 	newest := make(map[string]time.Time)
-	skipped := 0
 	for _, j := range jobs {
-		if j.Source == storage.JobSourceCIBranch {
-			skipped++
-			continue
-		}
 		if j.Branch == "" {
 			continue
 		}
@@ -1513,10 +1539,6 @@ func newestFailurePerBranch(jobs []storage.ReviewJob) map[string]time.Time {
 		if cur, ok := newest[j.Branch]; !ok || ts.After(cur) {
 			newest[j.Branch] = ts
 		}
-	}
-	if skipped > 0 {
-		fmt.Printf("Skipped %d default-branch review(s). To fix them, check out the default branch "+
-			"and run `roborev refine --since <commit>` with a commit before the reviewed ones.\n", skipped)
 	}
 	return newest
 }
@@ -1581,9 +1603,15 @@ func findFailedReviewForBranch(ctx context.Context, client daemon.Client, repoPa
 	return nil, nil
 }
 
-// failureBehindPass runs after a passing range review, since an older failure
-// can still be open behind it. It reports the branch ready and returns nil when
-// there is none; otherwise it resets the stall tracker for the failure's chain.
+func reportRefineResult(skipped map[int64]bool) {
+	if len(skipped) > 0 {
+		fmt.Printf("\nSkipped reviews: %v\n", slices.Sorted(maps.Keys(skipped)))
+		return
+	}
+	fmt.Println("\nAll reviews passed! Branch is ready.")
+}
+
+// A passing review of the fix can hide another failure on the same commit.
 func failureBehindPass(
 	ctx context.Context, client daemon.Client, repoPath string,
 	commits []string, skip map[int64]bool, stall *refineStallTracker,
@@ -1593,7 +1621,7 @@ func failureBehindPass(
 		return nil, fmt.Errorf("error finding reviews: %w", err)
 	}
 	if review == nil {
-		fmt.Println("\nAll reviews passed! Branch is ready.")
+		reportRefineResult(skip)
 		return nil, nil
 	}
 	stall.reset()
