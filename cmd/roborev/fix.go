@@ -534,7 +534,7 @@ func fixJobDirect(ctx context.Context, params fixJobParams, fixPrompt string) (*
 		return nil, err
 	}
 
-	var switchHead string
+	var switchHead, otherCommit string
 	run := func(a agent.Agent, objective, prompt string) (string, error) {
 		result, err := params.runAgent(ctx, a, objective, prompt, out)
 		if err != nil && params.Failover != nil {
@@ -546,6 +546,10 @@ func fixJobDirect(ctx context.Context, params fixJobParams, fixPrompt string) (*
 				}
 				if switchHead != "" {
 					params.Enqueue(switchHead)
+					if config.ReportsNoChanges(result) {
+						otherCommit = switchHead
+						refs.head = switchHead
+					}
 				}
 				return params.runAgent(ctx, backup, objective, prompt, out)
 			}
@@ -558,7 +562,6 @@ func fixJobDirect(ctx context.Context, params fixJobParams, fixPrompt string) (*
 		return nil, fmt.Errorf("fix agent failed: %w", agentErr)
 	}
 
-	var otherCommit string
 	snapshotAfter := func(report string) (map[string]string, string, error) {
 		sha, err := refs.detectNewCommit(ctx, params.RepoRoot)
 		if err != nil {

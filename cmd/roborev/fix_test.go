@@ -4656,7 +4656,7 @@ func (a *resumableFixPrimary) WithSessionID(id string) agent.Agent {
 }
 
 func TestFixBackupAgent(t *testing.T) {
-	for _, mode := range []string{"missing backup", "rewrite config", "primary committed", "batch", "commit retry fails", "partial retry", "partial commit", "both commit", "both fail", "resume session", "cancel", "plan", "dirty plan"} {
+	for _, mode := range []string{"missing backup", "rewrite config", "primary committed", "primary declined", "batch", "commit retry fails", "partial retry", "partial commit", "both commit", "both fail", "resume session", "cancel", "plan", "dirty plan"} {
 		t.Run(mode, func(t *testing.T) {
 			repo := newPlanTestRepo(t, map[string]string{"source.go": "package source\n"})
 			var queued []string
@@ -4693,6 +4693,9 @@ func TestFixBackupAgent(t *testing.T) {
 				switch mode {
 				case "rewrite config":
 					repo.WriteFiles(map[string]string{".roborev.toml": `fix_backup_agent = "missing-backup"`})
+				case "primary declined":
+					repo.Run("commit", "--allow-empty", "-m", "Unrelated")
+					return config.NoChangesMarker, errors.New("quota exceeded")
 				case "primary committed":
 					repo.Run("commit", "--allow-empty", "-m", "Completed fix")
 				case "partial commit", "both commit":
@@ -4731,6 +4734,9 @@ func TestFixBackupAgent(t *testing.T) {
 				if mode == "plan" && len(backup) == 1 {
 					return "Check cancellation", nil
 				}
+				if mode == "primary declined" {
+					return "Nothing left to do", nil
+				}
 				if mode == "primary committed" {
 					return config.NoChangesMarker, nil
 				}
@@ -4763,6 +4769,12 @@ func TestFixBackupAgent(t *testing.T) {
 			}
 			err := fixSingleJob(cmd, repo.Dir, 7, opts, tracker)
 			switch mode {
+			case "primary declined":
+				require.NoError(t, err)
+				require.Len(t, backup, 1)
+				assert.Zero(t, state.Closes())
+				assert.Equal(t, []string{repo.HeadSHA()}, queued)
+				assert.Contains(t, out.String(), "HEAD moved")
 			case "primary committed":
 				require.NoError(t, err)
 				require.Len(t, backup, 1)
