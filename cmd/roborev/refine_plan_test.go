@@ -464,12 +464,15 @@ func TestRefinePlanRetriesAfterPlanningFailureAndKeepsAttemptContext(t *testing.
 			}
 			ref := r.URL.Query().Get("git_ref")
 			if r.URL.Query().Get("closed") == "false" {
+				var open []storage.ReviewJob
 				for _, job := range jobs {
-					if job.GitRef == ref && !reviews[job.ID].Closed {
-						writeJobs(w, []storage.ReviewJob{job})
-						return
+					if !reviews[job.ID].Closed {
+						job.Verdict = new(string(reviews[job.ID].Verdict()))
+						open = append(open, job)
 					}
 				}
+				writeJobs(w, open)
+				return
 			}
 			if r.URL.Query().Get("status") == "" && ref != "" && ref != initial {
 				latest++

@@ -41,7 +41,7 @@ func TestRefineSkipTrivialRereview(t *testing.T) {
 			original := storage.Review{
 				ID: 7, JobID: 7, Output: "Medium: correct docs",
 				VerdictBool: testutil.ReviewFixtureVerdict("Medium: correct docs"),
-				Job:         &storage.ReviewJob{ID: 7, GitRef: initial, JobType: storage.JobTypeReview, Status: storage.JobStatusDone},
+				Job:         &storage.ReviewJob{ID: 7, GitRef: initial, Verdict: new("F"), JobType: storage.JobTypeReview, Status: storage.JobStatusDone},
 			}
 			passed := storage.Review{ID: 9, JobID: 9, Output: "No issues found.", VerdictBool: testutil.ReviewFixtureVerdict("No issues found.")}
 			var fixLookups, branchEnqueues int
@@ -78,6 +78,12 @@ func TestRefineSkipTrivialRereview(t *testing.T) {
 					ref := r.URL.Query().Get("git_ref")
 					var jobs []storage.ReviewJob
 					switch {
+					case r.URL.Query().Get("closed") == "false":
+						if !original.Closed {
+							jobs = []storage.ReviewJob{*original.Job}
+						}
+					case r.URL.Query().Get("status") != "":
+						jobs = nil
 					case id == 9:
 						jobs = []storage.ReviewJob{{ID: 9, Status: storage.JobStatusDone}}
 					case id == 8 || (ref != "" && ref == fixSHA()):

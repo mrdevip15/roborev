@@ -126,7 +126,8 @@ func newRefineHistoryDaemon(t *testing.T, initial string) *refineHistoryDaemon {
 			if r.URL.Query().Get("closed") == "false" && status == "done" {
 				var matches []storage.ReviewJob
 				for _, job := range jobs {
-					if job.GitRef == ref && job.Status == storage.JobStatusDone && !d.reviews[job.ID].Closed {
+					if (ref == "" || job.GitRef == ref) && job.Status == storage.JobStatusDone && !d.reviews[job.ID].Closed {
+						job.Verdict = new(string(d.reviews[job.ID].Verdict()))
 						matches = append(matches, job)
 					}
 				}

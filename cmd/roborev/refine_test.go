@@ -37,8 +37,8 @@ type mockDaemonClient struct {
 
 	nextReviewID int64
 
-	markClosedErr     error
-	getReviewBySHAErr error
+	markClosedErr error
+	listJobsErr   error
 }
 
 type addedComment struct {
@@ -62,22 +62,11 @@ func newMockDaemonClient() *mockDaemonClient {
 }
 
 func (m *mockDaemonClient) GetReviewBySHA(_ context.Context, _ string, sha string) (*storage.Review, error) {
-	if m.getReviewBySHAErr != nil {
-		return nil, m.getReviewBySHAErr
-	}
 	review, ok := m.reviews[sha]
 	if !ok {
 		return nil, nil
 	}
 	return review, nil
-}
-
-func (m *mockDaemonClient) OpenReviewsBySHA(ctx context.Context, repoPath, sha string) ([]*storage.Review, error) {
-	review, err := m.GetReviewBySHA(ctx, repoPath, sha)
-	if err != nil || review == nil || review.Closed {
-		return nil, err
-	}
-	return []*storage.Review{review}, nil
 }
 
 func (m *mockDaemonClient) GetReviewByJobID(_ context.Context, jobID int64) (*storage.Review, error) {
@@ -364,12 +353,12 @@ func TestFindFailedReviewForBranch(t *testing.T) {
 			wantErrs: []string{"closing review (job 100)"},
 		},
 		{
-			name: "get review by sha error",
+			name: "list reviews error",
 			setup: func(c *mockDaemonClient) {
-				c.getReviewBySHAErr = fmt.Errorf("daemon connection failed")
+				c.listJobsErr = fmt.Errorf("daemon connection failed")
 			},
 			commits:  []string{"commit1", "commit2"},
-			wantErrs: []string{"fetching review", "commit1"},
+			wantErrs: []string{"query jobs"},
 		},
 	}
 
@@ -378,6 +367,20 @@ func TestFindFailedReviewForBranch(t *testing.T) {
 			client := newMockDaemonClient()
 			tt.setup(client)
 
+			var jobs []storage.ReviewJob
+			for ref, review := range client.reviews {
+				if !review.Closed {
+					client.WithJob(review.JobID, ref, storage.JobStatusDone)
+					jobs = append(jobs, storage.ReviewJob{ID: review.JobID, GitRef: ref, JobType: storage.JobTypeReview, Verdict: new(string(review.Verdict()))})
+				}
+			}
+			newMockDaemonBuilder(t).WithHandler("/api/jobs", func(w http.ResponseWriter, r *http.Request) {
+				if client.listJobsErr != nil {
+					http.Error(w, "unavailable", http.StatusBadRequest)
+					return
+				}
+				writeJobs(w, jobs)
+			}).Build()
 			found, err := findFailedReviewForBranch(t.Context(), client, t.TempDir(), tt.commits, tt.skip)
 
 			if len(tt.wantErrs) > 0 {
