@@ -409,3 +409,29 @@ func TestRefineFindsBranchHookFailureBehindPass(t *testing.T) {
 	require.NotNil(t, review)
 	assert.Contains(t, review.Output, "missing cancellation check")
 }
+
+func TestRefineListDefaultReview(t *testing.T) {
+	repo := newPlanTestRepo(t, map[string]string{"f": "x"})
+	repo.Run("branch", "-M", "main")
+	base := repo.HeadSHA()
+	head := repo.CommitFile("f", "y", "change")
+	chdir(t, repo.Dir)
+	newMockDaemonBuilder(t).WithHandler("/api/jobs", func(w http.ResponseWriter, r *http.Request) {
+		writeJobs(w, []storage.ReviewJob{{ID: 1, Branch: "main", GitRef: base + ".." + head, Source: storage.JobSourceCIBranch, JobType: storage.JobTypeRange, Status: storage.JobStatusDone, Verdict: new("F")}})
+	}).WithHandler("/api/review", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, findingsReview) }).Build()
+	list := func(all bool) string {
+		cmd, out := newTestCmd(t)
+		cmd.SetContext(t.Context())
+		require.NoError(t, runRefineList(cmd, refineOptions{allBranches: all}))
+		return out.String()
+	}
+	assert.Contains(t, list(false), "To refine: roborev refine (on the default branch, add --since <commit> with a commit before the reviewed ones)")
+	all := list(true)
+	assert.Contains(t, all, "1 failed default-branch review(s) won't add a branch to this run")
+	assert.NotContains(t, all, "Job #1")
+	repo.Run("reset", "--hard", base)
+	const skipped = "Skipped 1 review(s) of default-branch commits that your branch doesn't contain.\n"
+	assert.Equal(t, skipped, list(false))
+	repo.Run("checkout", "--detach", base)
+	assert.Equal(t, skipped, list(false))
+}

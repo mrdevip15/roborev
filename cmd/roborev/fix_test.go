@@ -4901,3 +4901,21 @@ func TestFixTopicIncludesDefaultBranchHistory(t *testing.T) {
 		assert.Equal(t, tc.want, ids, "explicit --branch: %t", tc.explicit)
 	}
 }
+
+func TestEnqueueIfNeededRangeLookupError(t *testing.T) {
+	repo := createTestRepo(t, map[string]string{".roborev.toml": `post_commit_review = "branch"`})
+	var calls atomic.Int32
+	ts := newMockDaemonBuilder(t).WithHandler("/api/jobs", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("job_type") == storage.JobTypeRange {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		writeJobs(w, nil)
+	}).WithHandler("/api/enqueue", func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusCreated)
+		writeJSON(w, map[string]int{"id": 99})
+	}).Build()
+	require.NoError(t, enqueueIfNeeded(t.Context(), ts.URL, repo.Dir, repo.HeadSHA()))
+	assert.EqualValues(t, 1, calls.Load())
+}

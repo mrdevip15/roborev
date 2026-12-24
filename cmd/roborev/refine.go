@@ -607,7 +607,7 @@ func runRefine(ctx context.Context, runCtx RunContext, opts refineOptions) error
 						ctx, repoPath, pendingRef, mergeBase, headSHA,
 					) {
 						// An older failure can stay open behind a passing range.
-						currentFailedReview, err = failureBehindPass(ctx, client, repoPath, reviewCommits, skippedReviews, &stall)
+						currentFailedReview, err = failureBehindPass(ctx, client, repoPath, commits, skippedReviews, &stall)
 						if currentFailedReview == nil {
 							return err
 						}
@@ -760,7 +760,7 @@ func runRefine(ctx context.Context, runCtx RunContext, opts refineOptions) error
 					return err
 				}
 				if review.Verdict() == "P" {
-					currentFailedReview, err = failureBehindPass(ctx, client, repoPath, reviewCommits, skippedReviews, &stall)
+					currentFailedReview, err = failureBehindPass(ctx, client, repoPath, commits, skippedReviews, &stall)
 					if currentFailedReview == nil {
 						return err
 					}
@@ -1248,6 +1248,62 @@ func localRefineFailures(ctx context.Context, root string, jobs []storage.Review
 	return eligible, nil
 }
 
+func skipDefaultBranchReviews(cmd *cobra.Command, jobs []storage.ReviewJob) []storage.ReviewJob {
+	total := len(jobs)
+	jobs = slices.DeleteFunc(jobs, func(job storage.ReviewJob) bool {
+		return job.Source == storage.JobSourceCIBranch
+	})
+	if skipped := total - len(jobs); skipped > 0 {
+		fmt.Fprintf(cmd.OutOrStdout(), "%d failed default-branch review(s) won't add a branch to this run. To fix any still open afterward, check out the default branch, "+
+			"pull, and run `roborev refine --since <commit>` with a commit before the reviewed ones.\n", skipped)
+	}
+	return jobs
+}
+
+func defaultReviewCount(jobs []storage.ReviewJob) int {
+	count := 0
+	for _, job := range jobs {
+		if job.Source == storage.JobSourceCIBranch {
+			count++
+		}
+	}
+	return count
+}
+
+func filterRefineList(ctx context.Context, cmd *cobra.Command, worktreeRoot string, failed []storage.ReviewJob, detached, allBranches bool) ([]storage.ReviewJob, error) {
+	before := defaultReviewCount(failed)
+	if allBranches {
+		failed = skipDefaultBranchReviews(cmd, failed)
+	}
+	if detached {
+		matcher, err := git.NewHeadAncestryMatcherCtx(ctx, worktreeRoot, "HEAD")
+		if err != nil {
+			return nil, err
+		}
+		failed = slices.DeleteFunc(failed, func(job storage.ReviewJob) bool {
+			return !matcher.Matches(job.GitRef)
+		})
+	} else {
+		var err error
+		failed, err = localRefineFailures(ctx, worktreeRoot, failed)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	skipped := before - defaultReviewCount(failed)
+	if skipped > 0 && !allBranches {
+		cmd.Printf(skippedDefaultReviews, skipped)
+	}
+	if len(failed) == 0 {
+		if skipped == 0 {
+			cmd.Println("No failed reviews to refine.")
+		}
+		return nil, nil
+	}
+	return failed, nil
+}
+
 // runRefineList lists reviews that would be refined, without running.
 // Filters to failed verdicts only (refine only cares about failures).
 func runRefineList(
@@ -1277,31 +1333,12 @@ func runRefineList(
 	if err != nil {
 		return err
 	}
-	if branch == "" && !opts.allBranches {
-		matcher, err := git.NewHeadAncestryMatcherCtx(ctx, worktreeRoot, "HEAD")
-		if err != nil {
-			return err
-		}
-		failed = slices.DeleteFunc(failed, func(job storage.ReviewJob) bool {
-			return !matcher.Matches(job.GitRef)
-		})
-	} else {
-		failed, err = localRefineFailures(ctx, worktreeRoot, failed)
-		if err != nil {
-			return err
-		}
+	failed, err = filterRefineList(ctx, cmd, worktreeRoot, failed, branch == "" && !opts.allBranches, opts.allBranches)
+	if err != nil || len(failed) == 0 {
+		return err
 	}
-
-	// Reverse for oldest-first by default (API returns newest first)
 	if !opts.newestFirst {
-		for i, j := 0, len(failed)-1; i < j; i, j = i+1, j-1 {
-			failed[i], failed[j] = failed[j], failed[i]
-		}
-	}
-
-	if len(failed) == 0 {
-		cmd.Println("No failed reviews to refine.")
-		return nil
+		slices.Reverse(failed)
 	}
 
 	cmd.Printf("Found %d failed review(s) to refine:\n\n", len(failed))
@@ -1346,7 +1383,7 @@ func runRefineList(
 		cmd.Println()
 	}
 
-	cmd.Println("To refine: roborev refine")
+	cmd.Println("To refine: roborev refine (on the default branch, add --since <commit> with a commit before the reviewed ones)")
 	return nil
 }
 
@@ -1402,14 +1439,7 @@ func runRefineAllBranches(
 		return err
 	}
 
-	total := len(jobs)
-	jobs = slices.DeleteFunc(jobs, func(job storage.ReviewJob) bool {
-		return job.Source == storage.JobSourceCIBranch
-	})
-	if skipped := total - len(jobs); skipped > 0 {
-		fmt.Printf("%d failed default-branch review(s) won't add a branch to this run. To fix any still open afterward, check out the default branch, "+
-			"pull, and run `roborev refine --since <commit>` with a commit before the reviewed ones.\n", skipped)
-	}
+	jobs = skipDefaultBranchReviews(cmd, jobs)
 	jobs, err = localRefineFailures(ctx, repoPath, jobs)
 	if err != nil {
 		return err

@@ -839,9 +839,11 @@ func (opts fixOptions) skipClosed(cmd *cobra.Command, id int64, closed bool) boo
 	return true
 }
 
+const skippedDefaultReviews = "Skipped %d review(s) of default-branch commits that your branch doesn't contain.\n"
+
 func printFixDiscovery(ctx context.Context, cmd *cobra.Command, roots currentRepoRoots, found, skipped int) {
 	if skipped > 0 {
-		cmd.Printf("Skipped %d review(s) of default-branch commits that your branch doesn't contain.\n", skipped)
+		cmd.Printf(skippedDefaultReviews, skipped)
 	} else if found == 0 {
 		cmd.Println("No open jobs found.")
 		printOutsideRepoHint(ctx, cmd, roots)
@@ -2423,10 +2425,7 @@ func enqueueIfNeeded(ctx context.Context, serverAddr, repoPath, sha string) erro
 	if config.RefineNeedsRangeReview(ctx, repoPath) {
 		client := daemon.NewHTTPClient(getDaemonEndpoint())
 		job, err := client.FindPostCommitRangeReviewForHead(ctx, repoPath, branchName, sha)
-		if err != nil {
-			return fmt.Errorf("check post-commit range review: %w", err)
-		}
-		if job != nil {
+		if err == nil && job != nil {
 			return nil
 		}
 	}
