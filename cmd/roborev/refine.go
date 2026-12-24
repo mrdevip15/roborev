@@ -631,12 +631,19 @@ func runRefine(ctx context.Context, runCtx RunContext, opts refineOptions) error
 		}
 
 		if currentFailedReview == nil {
+			// Resolve HEAD to SHA to ensure stable rangeRef (avoids stale results if HEAD moves)
+			headSHA, err := gitrepo.Resolve(ctx, repoPath, "HEAD")
+			if err != nil {
+				return fmt.Errorf("cannot resolve HEAD: %w", err)
+			}
+			rangeRef := mergeBase + ".." + headSHA
+
 			// Check for pending jobs before triggering a branch review
 			pendingJob, err := findPendingJobForBranch(ctx, repoPath, commits, skippedFixes)
 			if err != nil {
 				return fmt.Errorf("error checking pending jobs: %w", err)
 			}
-			if pendingJob != nil {
+			if pendingJob != nil && pendingJob.GitRef != rangeRef {
 				// Wait for the pending job to complete, then loop back to check its result
 				// This does NOT consume an iteration - we only count actual fix attempts
 				fmt.Printf("Waiting for in-progress review (job %d)...\n", pendingJob.ID)
@@ -671,13 +678,6 @@ func runRefine(ctx context.Context, runCtx RunContext, opts refineOptions) error
 				}
 			} else {
 				// No pending commit jobs and no failed reviews - check for branch review
-				// Resolve HEAD to SHA to ensure stable rangeRef (avoids stale results if HEAD moves)
-				headSHA, err := gitrepo.Resolve(ctx, repoPath, "HEAD")
-				if err != nil {
-					return fmt.Errorf("cannot resolve HEAD: %w", err)
-				}
-				rangeRef := mergeBase + ".." + headSHA
-
 				var review *storage.Review
 				// Check for a pending branch review first. If it completed since
 				// its status was checked, recover the result before the limit or enqueue.
@@ -1665,7 +1665,10 @@ func failureBehindPass(
 		}
 		fmt.Printf("Waiting for in-progress review (job %d)...\n", pending.ID)
 		if _, err := client.WaitForReview(ctx, pending.ID); err != nil {
-			return nil, err
+			if waitAbandoned(ctx, err) {
+				return nil, err
+			}
+			fmt.Printf("Warning: review failed: %v\n", err)
 		}
 	}
 	review, err := findFailedReviewForBranch(ctx, client, repoPath, commits, skip, skippedFixes)
@@ -1695,7 +1698,7 @@ func findPendingJobForBranch(ctx context.Context, repoPath string, commits []str
 			return nil, err
 		}
 		for _, job := range jobs {
-			if string(job.Status) != status || !isCodeReviewSource(job) || !job.IsReadableReview() {
+			if !isCodeReviewSource(job) || !job.IsReadableReview() {
 				continue
 			}
 			if end, ok := refineReviewEndpoint(job, skippedFixes); ok {

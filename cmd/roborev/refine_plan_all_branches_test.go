@@ -45,7 +45,11 @@ func TestRefineAllBranchesRestoresBranchAfterWaitOutage(t *testing.T) {
 				w.WriteHeader(http.StatusServiceUnavailable)
 				return
 			}
-			if r.URL.Query().Get("git_ref") == first {
+			switch r.URL.Query().Get("status") {
+			case "queued":
+				writeJobs(w, nil)
+				return
+			case "running":
 				writeJobs(w, []storage.ReviewJob{pending})
 				return
 			}
@@ -279,14 +283,10 @@ func TestRefineFindsFailureBehindPass(t *testing.T) {
 	require.NoError(t, err)
 	var first int64
 	for i, output := range []string{"High: missing cancellation check", "High: second failure", "No issues found."} {
-		job, err := db.EnqueueJob(storage.EnqueueOpts{RepoID: owner.ID, GitRef: sha, JobType: storage.JobTypeReview, Agent: "test"})
-		require.NoError(t, err)
+		job := testutil.CreateCompletedReview(t, db, owner.ID, sha, "test", output)
 		if i == 0 {
 			first = job.ID
 		}
-		_, err = db.ClaimJob("worker")
-		require.NoError(t, err)
-		require.NoError(t, testutil.CompleteReviewFixture(db, job.ID, "worker", "", output))
 	}
 	server := daemon.NewServer(db, config.DefaultConfig(), "")
 	t.Cleanup(func() { _ = server.Close() })
@@ -454,4 +454,29 @@ func TestRefineWaitsForMidRangeReviewAfterPass(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, review)
 	assert.EqualValues(t, 11, review.JobID)
+}
+
+func TestRefineContinuesAfterFailedJobBehindPass(t *testing.T) {
+	job := storage.ReviewJob{ID: 11, GitRef: "middle", JobType: storage.JobTypeReview, Status: storage.JobStatusRunning}
+	newMockDaemonBuilder(t).WithHandler("/api/jobs", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if q.Get("id") == "11" {
+			job.Status = storage.JobStatusFailed
+			job.Error = "provider unavailable"
+		} else if q.Get("status") != string(job.Status) {
+			writeJobs(w, nil)
+			return
+		}
+		writeJobs(w, []storage.ReviewJob{job})
+	}).Build()
+	client, err := daemon.NewHTTPClientFromRuntime(t.Context())
+	require.NoError(t, err)
+	dir := t.TempDir()
+	output := captureStdout(t, func() {
+		review, err := failureBehindPass(t.Context(), client, dir, []string{"middle", "head"}, nil, nil, &refineStallTracker{})
+		require.NoError(t, err)
+		assert.Nil(t, review)
+	})
+	assert.Contains(t, output, "Warning: review failed:")
+	assert.Contains(t, output, "provider unavailable")
 }

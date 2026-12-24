@@ -312,7 +312,23 @@ func TestRunRefineStopsLiveTimerOnAgentError(t *testing.T) {
 // maxIterations=1 and a job that starts as Running then transitions to Done with a
 // passing review - if iterations were consumed during the wait, the test would fail.
 func TestRefinePendingJobWaitDoesNotConsumeIteration(t *testing.T) {
-	repoDir, commitSHA := setupRefineRepo(t)
+	testRefinePendingJob(t, false)
+}
+
+func TestRefineReusesPendingBranchReview(t *testing.T) {
+	testRefinePendingJob(t, true)
+}
+
+func testRefinePendingJob(t *testing.T, branch bool) {
+	t.Helper()
+	repoDir, ref := setupRefineRepo(t)
+	jobType := storage.JobTypeReview
+	if branch {
+		base, err := exec.CommandContext(t.Context(), "git", "-C", repoDir, "rev-parse", "HEAD^").Output()
+		require.NoError(t, err)
+		ref = strings.TrimSpace(string(base)) + ".." + ref
+		jobType = storage.JobTypeRange
+	}
 
 	// Track how many times the job has been polled
 	var pollCount atomic.Int32
@@ -378,13 +394,14 @@ func TestRefinePendingJobWaitDoesNotConsumeIteration(t *testing.T) {
 	// Create a job that starts as Running
 	md.State.jobs[1] = &storage.ReviewJob{
 		ID:       1,
-		GitRef:   commitSHA,
+		GitRef:   ref,
+		JobType:  jobType,
 		Agent:    "test",
 		Status:   storage.JobStatusRunning, // Starts as pending
 		RepoPath: repoDir,
 	}
 	// Passing review (will be returned once job is Done)
-	md.State.reviews[commitSHA] = &storage.Review{
+	md.State.reviews[ref] = &storage.Review{
 		VerdictBool: testutil.ReviewFixtureVerdict("No issues found. LGTM!"),
 		ID:          1, JobID: 1, Output: "No issues found. LGTM!", Closed: false,
 	}
@@ -403,6 +420,9 @@ func TestRefinePendingJobWaitDoesNotConsumeIteration(t *testing.T) {
 
 	// Verify the job was actually polled multiple times (proving we waited)
 	assert.GreaterOrEqual(t, pollCount.Load(), int32(2))
+	if branch {
+		assert.Len(t, md.State.jobs, 1)
+	}
 }
 
 // ============================================================================

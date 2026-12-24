@@ -153,7 +153,7 @@ func newRefineHistoryDaemon(t *testing.T, initial string) *refineHistoryDaemon {
 					return
 				}
 				for _, job := range jobs {
-					if job.GitRef == ref && (status == "" || string(job.Status) == status) {
+					if (job.GitRef == ref || ref == "" && (status == "queued" || status == "running")) && (status == "" || string(job.Status) == status) {
 						writeJobs(w, []storage.ReviewJob{job})
 						return
 					}
