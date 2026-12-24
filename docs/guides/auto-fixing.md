@@ -275,6 +275,8 @@ roborev refine --list --all-branches     # All branches
 roborev refine --list --newest-first     # Newest first
 ```
 
+On a detached HEAD, `--list` shows failed reviews of commits in HEAD's history.
+
 ### Branch Validation
 
 Use `--branch` as a guardrail to confirm you're on the expected branch before a

@@ -842,7 +842,7 @@ func (opts fixOptions) skipClosed(cmd *cobra.Command, id int64, closed bool) boo
 
 func printFixDiscovery(ctx context.Context, cmd *cobra.Command, roots currentRepoRoots, found, skipped int) {
 	if skipped > 0 {
-		cmd.Printf("Skipped %d default-branch review(s) outside the selected history.\n", skipped)
+		cmd.Printf("Skipped %d review(s) of default-branch commits that your branch doesn't contain.\n", skipped)
 	} else if found == 0 {
 		cmd.Println("No open jobs found.")
 		printOutsideRepoHint(ctx, cmd, roots)

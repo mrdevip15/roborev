@@ -210,8 +210,8 @@ Hook dispatch lives in `internal/daemon/hooks.go` (see
     fork-controlled head ref, so a fork author cannot trigger hooks scoped to
     `main`. CI jobs store the base branch in `ci_base_branch` and leave `branch`
     empty so branch-scoped local flows (fix/refine discovery, fix-ref selection,
-    session reuse) never treat a CI review as local work on the base branch;
-    event construction merges the two via `ReviewJob.HookBranch()`.
+    session reuse) never treat a pull request review as local work on the base
+    branch; event construction merges the two via `ReviewJob.HookBranch()`.
 
 ## Bundled Skills
 

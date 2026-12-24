@@ -4853,7 +4853,7 @@ func TestFixExplicitBranchUsesNamedHistory(t *testing.T) {
 	assert.Equal(t, []int64{1}, ids)
 	out, err := runFixOpenIn(t, repo.Dir, "", true, false, false, fixOptions{})
 	require.NoError(t, err)
-	assert.Contains(t, out, "Skipped 1 default-branch review(s) outside the selected history.")
+	assert.Contains(t, out, "Skipped 1 review(s) of default-branch commits that your branch doesn't contain.")
 	assert.NotContains(t, out, "No open jobs found.")
 }
 

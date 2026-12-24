@@ -609,6 +609,18 @@ review itself is still stored.
 | `success` | Issues found | The review ran and found issues at or above `min_severity` |
 | `failure` or `error` | Varies | A reviewer failed, the review was canceled, or the repo's `.roborev.toml` is invalid |
 
+### Fix default-branch reviews
+
+Check out the default branch, pull, and run `roborev fix`, or run
+`roborev refine --since <commit>` with a commit before the reviewed ones. From
+another branch, use `roborev fix --branch <default-branch>` or
+`roborev fix --all-branches`.
+
+`fix` includes a review only if the branch contains the reviewed commit: the one
+named by `--branch`, otherwise the one checked out. It prints how many it
+skipped. `roborev refine --all-branches` doesn't fix a branch whose only failed
+reviews are default-branch reviews.
+
 ## Keeping the Daemon Running
 
 `roborev daemon start` runs the daemon in the background, but it won't survive a
