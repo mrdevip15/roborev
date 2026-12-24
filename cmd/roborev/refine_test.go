@@ -239,7 +239,7 @@ func TestFindFailedReviewForBranch(t *testing.T) {
 		name          string
 		setup         func(*mockDaemonClient)
 		commits       []string
-		skip          map[int64]bool
+		skip          map[int64]time.Time
 		wantJobID     int64
 		wantErrs      []string
 		wantClosedIDs []int64
@@ -282,7 +282,7 @@ func TestFindFailedReviewForBranch(t *testing.T) {
 					WithReview("commit3", 300, "No issues found.", false)
 			},
 			commits:   []string{"commit1", "commit2", "commit3"},
-			skip:      map[int64]bool{100: true},
+			skip:      map[int64]time.Time{100: {}},
 			wantJobID: 200,
 		},
 		{
@@ -292,7 +292,7 @@ func TestFindFailedReviewForBranch(t *testing.T) {
 					WithReview("commit2", 200, "Verdict: FAIL\n\nAnother.", false)
 			},
 			commits:   []string{"commit1", "commit2"},
-			skip:      map[int64]bool{100: true, 200: true},
+			skip:      map[int64]time.Time{100: {}, 200: {}},
 			wantJobID: 0,
 		},
 		{

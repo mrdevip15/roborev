@@ -1854,7 +1854,6 @@ func processFixBatch(ctx context.Context, cmd *cobra.Command, roots currentRepoR
 					continue
 				}
 				if !opts.skipClosed(cmd, entry.jobID, review.Closed) {
-					entry.review = review
 					open = append(open, entry)
 				}
 			}

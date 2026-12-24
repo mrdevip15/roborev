@@ -530,7 +530,7 @@ func runRefine(ctx context.Context, runCtx RunContext, opts refineOptions) error
 		return nil
 	}
 	// Track job IDs of reviews we've given up on this run to avoid re-selecting them
-	skippedReviews := make(map[int64]bool)
+	skippedReviews := make(map[int64]time.Time)
 	// Automatic reviews remain untouched; skips last only for this invocation.
 	skippedFixes := make(map[string]bool)
 
@@ -706,7 +706,7 @@ func runRefine(ctx context.Context, runCtx RunContext, opts refineOptions) error
 					}
 					if review != nil && stall.pendingFixSHA == "" {
 						// Only a pending fix can be confirmed by a previous pass.
-						if review.Closed || skippedReviews[review.JobID] || review.Verdict() != "F" ||
+						if _, skipped := skippedReviews[review.JobID]; review.Closed || skipped || review.Verdict() != "F" ||
 							review.Job == nil || !isFixCandidateJob(*review.Job) {
 							review = nil
 						}
@@ -768,7 +768,7 @@ func runRefine(ctx context.Context, runCtx RunContext, opts refineOptions) error
 
 		if currentFailedReview.IncompletePanel() {
 			fmt.Println(incompletePanelMessage(currentFailedReview.JobID))
-			skippedReviews[currentFailedReview.JobID] = true
+			skippedReviews[currentFailedReview.JobID] = currentFailedReview.Job.EnqueuedAt
 			currentFailedReview = nil
 			stall.reset()
 			continue
@@ -902,7 +902,7 @@ func runRefine(ctx context.Context, runCtx RunContext, opts refineOptions) error
 			if err := client.AddComment(ctx, currentFailedReview.JobID, "roborev-refine", "No changes made.\n\n"+output); err != nil {
 				fmt.Printf("Warning: failed to add comment to job %d: %v\n", currentFailedReview.JobID, err)
 			}
-			skippedReviews[currentFailedReview.JobID] = true
+			skippedReviews[currentFailedReview.JobID] = refineJob.EnqueuedAt
 			currentFailedReview = nil
 			continue
 		}
@@ -1596,17 +1596,20 @@ func resolveAllowUnsafeAgents(flag bool, flagChanged bool, cfg *config.Config) b
 // Iterates oldest to newest so earlier commits are fixed before later ones.
 // Passing reviews are closed automatically.
 // Reviews whose job IDs are in the skip set are ignored (used for reviews we've given up on this run).
-func findFailedReviewForBranch(ctx context.Context, client daemon.Client, repoPath string, commits []string, skip map[int64]bool, skippedFixes map[string]bool) (*storage.Review, error) {
+func findFailedReviewForBranch(ctx context.Context, client daemon.Client, repoPath string, commits []string, skip map[int64]time.Time, skippedFixes map[string]bool) (*storage.Review, error) {
 	jobs, err := queryOpenJobMetadata(ctx, refineMainRoot(ctx, repoPath), "", generated.ListJobsQuery{SharedHistory: new(true), IncludeFindings: new(generated.ListJobsQueryIncludeFindingsTrue)})
 	if err != nil {
 		return nil, err
 	}
-	// Drop closed jobs from the skip list using the same open-job snapshot.
-	closed := maps.Clone(skip)
+	// Drop closed or requeued jobs from the skip list using the same open-job snapshot.
+	stale := maps.Clone(skip)
 	byCommit := make(map[string][]storage.ReviewJob)
 	for _, job := range slices.Backward(jobs) {
-		delete(closed, job.ID)
-		if !job.IsReadableReview() || !isCodeReviewSource(job) || job.IncompletePanel() || job.Verdict == nil {
+		if at, ok := skip[job.ID]; ok && at.Equal(job.EnqueuedAt) {
+			delete(stale, job.ID)
+			continue
+		}
+		if !job.IsReadableReview() || !isCodeReviewSource(job) || job.Verdict == nil {
 			continue
 		}
 		end, ok := refineReviewEndpoint(job, skippedFixes)
@@ -1615,14 +1618,11 @@ func findFailedReviewForBranch(ctx context.Context, client daemon.Client, repoPa
 		}
 		byCommit[end] = append(byCommit[end], job)
 	}
-	for id := range closed {
+	for id := range stale {
 		delete(skip, id)
 	}
 	for _, sha := range commits {
 		for _, job := range byCommit[sha] {
-			if skip[job.ID] {
-				continue
-			}
 			switch *job.Verdict {
 			case "P":
 				if err := client.MarkReviewClosed(ctx, job.ID); err != nil {
@@ -1642,7 +1642,7 @@ func findFailedReviewForBranch(ctx context.Context, client daemon.Client, repoPa
 	return nil, nil
 }
 
-func reportRefineResult(skipped map[int64]bool) {
+func reportRefineResult(skipped map[int64]time.Time) {
 	if len(skipped) > 0 {
 		fmt.Printf("\nBranch review passed, but refine skipped %d review(s) that are still open: jobs %v\n",
 			len(skipped), slices.Sorted(maps.Keys(skipped)))
@@ -1654,7 +1654,7 @@ func reportRefineResult(skipped map[int64]bool) {
 // A passing review of the fix can hide another failure on the same commit.
 func failureBehindPass(
 	ctx context.Context, client daemon.Client, repoPath string,
-	commits []string, skip map[int64]bool, skippedFixes map[string]bool, stall *refineStallTracker,
+	commits []string, skip map[int64]time.Time, skippedFixes map[string]bool, stall *refineStallTracker,
 ) (*storage.Review, error) {
 	// Check completed jobs last so a review finishing during discovery is included.
 	for {
@@ -1700,7 +1700,7 @@ func findPendingJobForBranch(ctx context.Context, repoPath string, commits []str
 			return nil, err
 		}
 		for _, job := range jobs {
-			if !isCodeReviewSource(job) || !job.IsReadableReview() {
+			if !isCodeReviewSource(job) || (!job.IsReadableReview() && job.JobType != storage.JobTypeClassify) {
 				continue
 			}
 			if end, ok := refineReviewEndpoint(job, skippedFixes); ok {

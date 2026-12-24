@@ -481,3 +481,56 @@ func TestRefineContinuesAfterFailedJobBehindPass(t *testing.T) {
 	assert.Contains(t, output, "Warning: review failed:")
 	assert.Contains(t, output, "provider unavailable")
 }
+
+func TestRefineRequeuedAndIncompleteReviews(t *testing.T) {
+	for _, job := range []storage.ReviewJob{
+		{ID: 11, GitRef: "head", JobType: storage.JobTypeSynthesis, Verdict: new("F"), FindingCounts: &storage.FindingCounts{}},
+		{ID: 12, GitRef: "head", JobType: storage.JobTypeReview, Verdict: new("F"), EnqueuedAt: time.Unix(123, 0)},
+	} {
+		t.Run(job.JobType, func(t *testing.T) {
+			newMockDaemonBuilder(t).WithHandler("/api/jobs", func(w http.ResponseWriter, r *http.Request) {
+				writeJobs(w, []storage.ReviewJob{job})
+			}).WithHandler("/api/review", func(w http.ResponseWriter, r *http.Request) {
+				review := findingsReview
+				review.JobID, review.Job = job.ID, &job
+				if job.IsSynthesisJob() {
+					markIncompletePanel(&review)
+				}
+				writeJSON(w, review)
+			}).Build()
+			client, err := daemon.NewHTTPClientFromRuntime(t.Context())
+			require.NoError(t, err)
+			skip := map[int64]time.Time{12: {}}
+			review, err := findFailedReviewForBranch(t.Context(), client, t.TempDir(), []string{"head"}, skip, nil)
+			require.NoError(t, err)
+			require.NotNil(t, review)
+			assert.Equal(t, job.ID, review.JobID)
+			assert.Empty(t, skip)
+		})
+	}
+}
+func TestRefineWaitsForClassifierBeforeReportingPass(t *testing.T) {
+	job := storage.ReviewJob{ID: 11, GitRef: "middle", JobType: storage.JobTypeClassify, Status: storage.JobStatusRunning}
+	newMockDaemonBuilder(t).WithHandler("/api/jobs", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if q.Get("id") == "11" {
+			job.Status = storage.JobStatusSkipped
+			job.SkipReason = "no design review needed"
+		} else if job.Status == storage.JobStatusSkipped && q.Get("status") == "done" {
+			job.ID, job.JobType, job.Status = 12, storage.JobTypeReview, storage.JobStatusDone
+			job.Verdict = new("F")
+		} else if q.Get("status") != string(job.Status) {
+			writeJobs(w, nil)
+			return
+		}
+		writeJobs(w, []storage.ReviewJob{job})
+	}).WithHandler("/api/review", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, storage.Review{JobID: job.ID, Output: "Medium: missing check", VerdictBool: testutil.ReviewFixtureVerdict("Medium: missing check")})
+	}).Build()
+	client, err := daemon.NewHTTPClientFromRuntime(t.Context())
+	require.NoError(t, err)
+	review, err := failureBehindPass(t.Context(), client, t.TempDir(), []string{"middle", "head"}, nil, nil, &refineStallTracker{})
+	require.NoError(t, err)
+	require.NotNil(t, review)
+	assert.EqualValues(t, 12, review.JobID)
+}

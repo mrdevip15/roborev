@@ -4804,10 +4804,14 @@ func TestEnqueueIfNeededSkipsHookRange(t *testing.T) {
 func TestFixBatchSkipsReviewClosedDuringEarlierBatch(t *testing.T) {
 	repo := createTestRepo(t, map[string]string{"f": "x"})
 	tester := agent.NewTestAgent()
+	var reads atomic.Int32
 	jobs := &fixJobsAPI{}
 	newMockDaemonBuilder(t).WithHandler("/api/jobs", jobs.handle).
 		WithHandler("/api/review", func(w http.ResponseWriter, r *http.Request) {
 			review := findingsReview
+			if reads.Add(1) <= 2 {
+				review.Output = "original batch findings"
+			}
 			review.Closed = len(tester.Calls()) > 0
 			writeJSON(w, review)
 		}).Build()
@@ -4815,7 +4819,8 @@ func TestFixBatchSkipsReviewClosedDuringEarlierBatch(t *testing.T) {
 	roots := currentRepoRoots{worktreeRoot: repo.Dir, mainRepoRoot: repo.Dir}
 	tracker := &fixSessionTracker{base: tester, out: io.Discard}
 	require.NoError(t, processFixBatch(t.Context(), cmd, roots, []int64{10, 20}, 1, fixOptions{openOnly: true, agentName: "test"}, tracker))
-	assert.Len(t, tester.Calls(), 1)
+	require.Len(t, tester.Calls(), 1)
+	assert.Contains(t, tester.Calls()[0].Prompt, "original batch findings")
 	assert.Contains(t, out.String(), "Skipping job 20 (review closed)")
 	assert.NotContains(t, out.String(), "Batch 2/2")
 }
