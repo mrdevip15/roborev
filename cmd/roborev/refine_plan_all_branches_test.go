@@ -304,10 +304,12 @@ func TestRefineListDetachedHistory(t *testing.T) {
 	base := repo.HeadSHA()
 	repo.CheckoutNewBranch("topic")
 	head := repo.CommitFile("b", "b", "topic")
+	other := repo.CommitFile("b", "c", "later")
 	repo.Run("checkout", "--detach", head)
 	chdir(t, repo.Dir)
 	newMockDaemonBuilder(t).WithHandler("/api/jobs", func(w http.ResponseWriter, r *http.Request) {
 		writeJobs(w, []storage.ReviewJob{
+			{ID: 3, Branch: "topic", GitRef: other, Status: storage.JobStatusDone, JobType: storage.JobTypeReview, Verdict: new("F")},
 			{ID: 1, Branch: "main", GitRef: base, Status: storage.JobStatusDone, JobType: storage.JobTypeReview, Verdict: new("F")},
 			{ID: 2, Branch: "topic", GitRef: head, Status: storage.JobStatusDone, JobType: storage.JobTypeReview, Verdict: new("F")},
 		})
@@ -316,5 +318,6 @@ func TestRefineListDetachedHistory(t *testing.T) {
 	cmd.SetContext(t.Context())
 	require.NoError(t, runRefineList(cmd, refineOptions{}))
 	assert.Contains(t, out.String(), "Job #2")
-	assert.NotContains(t, out.String(), "Job #1")
+	assert.Contains(t, out.String(), "Job #1")
+	assert.NotContains(t, out.String(), "Job #3")
 }

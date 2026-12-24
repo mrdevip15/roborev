@@ -1275,9 +1275,16 @@ func runRefineList(
 	var failed []storage.ReviewJob
 	if branch == "" && !opts.allBranches {
 		failed, err = queryRefineFailures(ctx, worktreeRoot, "")
-		if err == nil {
-			failed = filterReachableJobs(ctx, worktreeRoot, "", failed)
+		if err != nil {
+			return err
 		}
+		matcher, err := git.NewHeadAncestryMatcherCtx(ctx, worktreeRoot, "HEAD")
+		if err != nil {
+			return err
+		}
+		failed = slices.DeleteFunc(failed, func(job storage.ReviewJob) bool {
+			return !(job.Branch == "" && job.JobType == storage.JobTypeCompact) && !matcher.Matches(job.GitRef)
+		})
 	} else {
 		failed, err = queryRefineBranchFailures(ctx, worktreeRoot, branch)
 	}
