@@ -1265,7 +1265,7 @@ func runRefineList(
 			return err
 		}
 		failed = slices.DeleteFunc(failed, func(job storage.ReviewJob) bool {
-			return !(job.Branch == "" && job.JobType == storage.JobTypeCompact) && !matcher.Matches(job.GitRef)
+			return (job.Branch != "" || job.JobType != storage.JobTypeCompact) && !matcher.Matches(job.GitRef)
 		})
 	} else {
 		failed, err = queryRefineBranchFailures(ctx, worktreeRoot, branch)
@@ -1384,21 +1384,7 @@ func runRefineAllBranches(
 		return err
 	}
 
-	// Track the newest failed-job timestamp per branch so we can
-	// sort by recency rather than alphabetically.
-	branchNewest := make(map[string]time.Time)
-	for _, j := range jobs {
-		if j.Branch == "" || j.Source == storage.JobSourceCIBranch {
-			continue
-		}
-		var ts time.Time
-		if j.FinishedAt != nil {
-			ts = *j.FinishedAt
-		}
-		if cur, ok := branchNewest[j.Branch]; !ok || ts.After(cur) {
-			branchNewest[j.Branch] = ts
-		}
-	}
+	branchNewest := newestFailurePerBranch(jobs)
 
 	if len(branchNewest) == 0 {
 		fmt.Println("No branches with failed reviews found.")
@@ -1512,6 +1498,34 @@ func runRefineAllBranches(
 	return nil
 }
 
+// newestFailurePerBranch returns the newest failed-job timestamp per branch.
+// It leaves out default-branch reviews and says how many.
+func newestFailurePerBranch(jobs []storage.ReviewJob) map[string]time.Time {
+	newest := make(map[string]time.Time)
+	skipped := 0
+	for _, j := range jobs {
+		if j.Source == storage.JobSourceCIBranch {
+			skipped++
+			continue
+		}
+		if j.Branch == "" {
+			continue
+		}
+		var ts time.Time
+		if j.FinishedAt != nil {
+			ts = *j.FinishedAt
+		}
+		if cur, ok := newest[j.Branch]; !ok || ts.After(cur) {
+			newest[j.Branch] = ts
+		}
+	}
+	if skipped > 0 {
+		fmt.Printf("Skipped %d default-branch review(s). To fix them, check out the default branch "+
+			"and run `roborev refine --since <commit>` with a commit before the reviewed ones.\n", skipped)
+	}
+	return newest
+}
+
 func waitAbandoned(ctx context.Context, err error) bool {
 	_, unreachable := errors.AsType[*daemon.DaemonUnreachableError](err)
 	return ctx.Err() != nil || unreachable
@@ -1576,13 +1590,27 @@ func findFailedReviewForBranch(ctx context.Context, client daemon.Client, repoPa
 // Returns the first pending job found (oldest commit first), or nil if all jobs are complete.
 func findPendingJobForBranch(ctx context.Context, client daemon.Client, repoPath string, commits []string) (*storage.ReviewJob, error) {
 	for _, sha := range commits {
-		job, err := client.FindPendingJobForRef(ctx, repoPath, sha)
+		job, err := findPendingJobForCommit(ctx, client, repoPath, sha)
 		if err != nil {
 			return nil, err
 		}
 		if job != nil {
 			return job, nil
 		}
+	}
+	return nil, nil
+}
+
+// findPendingJobForCommit finds a queued or running review of one commit.
+// A default-branch review is stored as the range from the first parent.
+func findPendingJobForCommit(ctx context.Context, client daemon.Client, repoPath, sha string) (*storage.ReviewJob, error) {
+	job, err := client.FindPendingJobForRef(ctx, repoPath, sha)
+	if err != nil || job != nil {
+		return job, err
+	}
+	// A commit git can't read has no range to look up.
+	if parents, err := git.GetCommitParentsCtx(ctx, repoPath, sha); err == nil && len(parents) > 0 {
+		return client.FindPendingJobForRef(ctx, repoPath, parents[0]+".."+sha)
 	}
 	return nil, nil
 }
