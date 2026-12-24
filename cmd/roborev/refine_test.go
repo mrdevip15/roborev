@@ -1367,7 +1367,7 @@ func TestRefineInterruptedAgent(t *testing.T) {
 		require.NoError(t, err)
 		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 		defer cancel()
-		for _, phase := range []string{"fix", "plan"} {
+		for _, phase := range []string{"fix", "plan", "commit"} {
 			cmd := exec.CommandContext(ctx, exe, "-test.run=^TestRefineInterruptedAgent$")
 			cmd.Env = append(os.Environ(), child+"="+phase)
 			out, err := cmd.CombinedOutput()
@@ -1383,12 +1383,33 @@ func TestRefineInterruptedAgent(t *testing.T) {
 	base := repo.HeadSHA()
 	head := repo.CommitFile("next.go", "package main\n", "Add source")
 	t.Chdir(repo.Dir)
-	newRefineHistoryDaemon(t, head)
+	duringCommit := os.Getenv(child) == "commit"
+	if duringCommit {
+		repo.Run("branch", "-M", "feature")
+		repo.Run("checkout", "-b", "main", base)
+		verdict := "F"
+		job := storage.ReviewJob{ID: 7, GitRef: head, Branch: "feature", Status: storage.JobStatusDone, JobType: storage.JobTypeReview, Verdict: &verdict}
+		review := &storage.Review{ID: 7, JobID: 7, Job: &job, Output: "High: missing cancellation check"}
+		review.VerdictBool = testutil.ReviewFixtureVerdict(review.Output)
+		_ = newMockDaemonBuilder(t).WithJobs([]storage.ReviewJob{job}).
+			WithHandler("/api/review", func(w http.ResponseWriter, _ *http.Request) {
+				writeJSON(w, review)
+			}).
+			WithHandler("/api/comments", func(w http.ResponseWriter, _ *http.Request) {
+				writeJSON(w, map[string]any{"responses": []storage.Response{}})
+			}).Build()
+		repo.WriteNamedHook("pre-commit", fmt.Sprintf("#!/bin/sh\nkill -INT %d\nsleep 0.2\n", os.Getpid()))
+	} else {
+		newRefineHistoryDaemon(t, head)
+	}
 	calls := 0
 	const name = "interrupt-refine-test"
 	agent.RegisterForTest(t, &agent.FakeAgent{NameStr: name, ReviewFn: func(ctx context.Context, dir, _, _ string, _ io.Writer) (string, error) {
 		calls++
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "main.go"), []byte("unfinished"), 0o600))
+		if duringCommit {
+			return "Edited main.go", nil
+		}
 		self, err := os.FindProcess(os.Getpid())
 		require.NoError(t, err)
 		require.NoError(t, self.Signal(os.Interrupt))
@@ -1397,13 +1418,25 @@ func TestRefineInterruptedAgent(t *testing.T) {
 	}})
 	cmd := refineCmd()
 	args := []string{"--since", base, "--agent", name, "--quiet"}
-	if os.Getenv(child) == "plan" {
+	if duringCommit {
+		args = []string{"--all-branches", "--agent", name, "--quiet"}
+	} else if os.Getenv(child) == "plan" {
 		args = append(args, "--plan")
 	}
 	cmd.SetArgs(args)
-	require.ErrorIs(t, cmd.Execute(), context.Canceled)
+	err := cmd.Execute()
+	if duringCommit {
+		require.ErrorContains(t, err, "failed to commit changes")
+	} else {
+		require.ErrorIs(t, err, context.Canceled)
+	}
 	assert.Equal(t, 1, calls)
 	assert.Equal(t, 1, strings.Count(repo.Run("worktree", "list", "--porcelain"), "worktree "))
 	assert.Equal(t, head, repo.HeadSHA())
-	assert.Empty(t, repo.Run("status", "--porcelain"))
+	if duringCommit {
+		assert.Equal(t, "feature", repo.Run("branch", "--show-current"))
+		assert.Equal(t, "unfinished", repo.Run("show", ":main.go"))
+	} else {
+		assert.Empty(t, repo.Run("status", "--porcelain"))
+	}
 }

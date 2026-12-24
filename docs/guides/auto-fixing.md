@@ -320,7 +320,9 @@ task or analysis jobs, which have free-form output without severity labels.
 
 Press Ctrl-C to stop refine. If the agent is still working in the temporary
 worktree, refine stops the agent and removes that worktree along with its
-unfinished edits. Commits from earlier iterations stay on your branch.
+unfinished edits. If you press Ctrl-C after refine applies the patch but before
+it commits, the patch stays staged on the branch being fixed, even with
+`--all-branches`. Commits from earlier iterations stay on your branch.
 
 Refine's temporary worktree initializes submodules with your normal Git
 configuration, so credential helpers, `url.insteadOf` rewrites, and proxy

@@ -1477,6 +1477,10 @@ func runRefineAllBranches(
 				return err
 			}
 			if waitAbandoned(ctx, err) {
+				// Restoring the original branch would carry the staged fix with it.
+				if !git.IsWorkingTreeClean(repoPath) {
+					return err
+				}
 				waitErr = err
 				break
 			}
