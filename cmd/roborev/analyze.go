@@ -671,33 +671,17 @@ func runAnalyzeAndFix(cmd *cobra.Command, ep daemon.DaemonEndpoint, repoRoot str
 		return fmt.Errorf("fix agent failed: %w", err)
 	}
 
-	var otherCommit string
-	checkCommit := func(output string) (string, error) {
-		sha, err := refs.detectNewCommit(ctx, repoRoot)
-		if err != nil || sha == "" || !config.ReportsNoChanges(output) {
-			return sha, err
-		}
-		otherCommit = sha
-		result := &fixJobResult{OtherCommit: sha, AgentOutput: report}
-		response := buildFixOutcomeResponse(result, "roborev analyze --fix", "")
-		if err := addJobResponse(ctx, ep.BaseURL(), jobID, "roborev-fix", response); err != nil {
-			cmd.Printf("Warning: could not save fix report: %v\n", err)
-		}
-		if !opts.quiet {
-			cmd.Println(otherCommitMessage(sha))
-		}
-		return "", nil
-	}
-	headAfter, err := checkCommit(report)
-	if err != nil {
+	result := &fixJobResult{}
+	if _, err := refs.recordCall(ctx, repoRoot, report, result, nil); err != nil {
 		return err
 	}
+	declined := config.ReportsNoChanges(report)
 	var after map[string]string
 	var snapshotErr error
-	if headAfter == "" {
+	if !result.CommitCreated {
 		after, snapshotErr = git.SnapshotDirtyFiles(ctx, repoRoot)
 		changed := agentChangedFiles(before, after)
-		if snapshotErr == nil && len(changed) > 0 && !config.ReportsNoChanges(report) {
+		if snapshotErr == nil && len(changed) > 0 && !declined {
 			if !opts.quiet {
 				cmd.Println("\nNo commit was created. Re-running agent with commit instructions...")
 				cmd.Println()
@@ -708,21 +692,29 @@ func runAnalyzeAndFix(cmd *cobra.Command, ep daemon.DaemonEndpoint, repoRoot str
 				cmd.Printf("\nWarning: commit agent failed: %v\n", retryErr)
 			}
 			report = combinedFixReports(report, retry)
-			headAfter, err = checkCommit(retry)
+			_, err = refs.recordCall(ctx, repoRoot, retry, result, nil)
 			if err != nil {
 				return err
 			}
-			if headAfter == "" {
+			if !result.CommitCreated {
 				after, snapshotErr = git.SnapshotDirtyFiles(ctx, repoRoot)
-				changed = agentChangedFiles(before, after)
 			}
 		}
-		if headAfter == "" && snapshotErr == nil && len(changed) > 0 {
-			return fmt.Errorf("no fix commit was created; review the uncommitted changes (analysis job %d stays open)", jobID)
+	}
+	if result.OtherCommit != "" {
+		result.AgentOutput = report
+		response := buildFixOutcomeResponse(result, "roborev analyze --fix", "")
+		if err := addJobResponse(ctx, ep.BaseURL(), jobID, "roborev-fix", response); err != nil {
+			cmd.Printf("Warning: could not save fix report: %v\n", err)
+		}
+		if !opts.quiet {
+			cmd.Println(otherCommitMessage(result.OtherCommit))
 		}
 	}
-
-	commitCreated := headAfter != ""
+	commitCreated, headAfter := result.CommitCreated, result.NewCommitSHA
+	if !commitCreated && !declined && snapshotErr == nil && len(agentChangedFiles(before, after)) > 0 {
+		return fmt.Errorf("no fix commit was created; review the uncommitted changes (analysis job %d stays open)", jobID)
+	}
 	var unchanged bool
 	if !commitCreated && snapshotErr == nil {
 		unchanged, snapshotErr = git.DirtyFilesUnchanged(ctx, repoRoot, before, after)
@@ -730,7 +722,7 @@ func runAnalyzeAndFix(cmd *cobra.Command, ep daemon.DaemonEndpoint, repoRoot str
 	if snapshotErr != nil {
 		return fmt.Errorf("snapshot after fix: %w (analysis job %d stays open)", snapshotErr, jobID)
 	}
-	if unchanged || otherCommit != "" {
+	if unchanged || declined || result.OtherCommit != "" {
 		if !opts.quiet {
 			if unchanged {
 				cmd.Println("\nNo changes were made by the fix agent.")

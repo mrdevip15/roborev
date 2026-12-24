@@ -435,6 +435,7 @@ type fixJobResult struct {
 	NewCommitSHA  string
 	EnqueueFailed bool
 	NoChanges     bool
+	Uncommitted   bool
 	OtherCommit   string
 	AgentOutput   string
 }
@@ -461,19 +462,30 @@ func (refs fixRefs) hasNewCommit(ctx context.Context, root, rev string) (bool, e
 	return len(commits) > 0, err
 }
 
-func (refs fixRefs) detectNewCommit(ctx context.Context, root string) (string, error) {
+func (refs *fixRefs) recordCall(ctx context.Context, root, report string, result *fixJobResult, enqueue func(string)) (bool, error) {
 	head, err := gitrepo.Resolve(ctx, root, "HEAD")
-	if err != nil || head == refs.head {
-		return "", nil
+	if err != nil && !gitrepo.IsUnbornHead(ctx, root) {
+		return false, fmt.Errorf("resolve HEAD after fix: %w", err)
 	}
-	ok, err := refs.hasNewCommit(ctx, root, head)
-	if err != nil {
-		return "", fmt.Errorf("check for new fix commit: %w", err)
+	credited := false
+	if head != refs.head && head != "" {
+		if config.ReportsNoChanges(report) {
+			result.OtherCommit = head
+		} else {
+			credited, err = refs.hasNewCommit(ctx, root, head)
+			if err != nil {
+				return false, fmt.Errorf("check for new fix commit: %w", err)
+			}
+			if credited {
+				result.CommitCreated, result.NewCommitSHA = true, head
+				if enqueue != nil {
+					enqueue(head)
+				}
+			}
+		}
 	}
-	if !ok {
-		return "", nil
-	}
-	return head, nil
+	*refs, err = snapshotFixRefs(ctx, root, head)
+	return credited, err
 }
 
 func combinedFixReports(initial, retry string) string {
@@ -534,84 +546,56 @@ func fixJobDirect(ctx context.Context, params fixJobParams, fixPrompt string) (*
 		return nil, err
 	}
 
-	var switchHead, otherCommit string
+	result := &fixJobResult{}
+	var credited, marked bool
+	var recordErr error
 	run := func(a agent.Agent, objective, prompt string) (string, error) {
-		result, err := params.runAgent(ctx, a, objective, prompt, out)
-		if err != nil && params.Failover != nil {
-			if backup, writer := params.Failover(err); backup != nil {
-				params.Agent, out, params.Failover = backup, writer, nil
-				switchHead, err = refs.detectNewCommit(ctx, params.RepoRoot)
-				if err != nil {
-					return "", err
-				}
-				if switchHead != "" {
-					params.Enqueue(switchHead)
-					if config.ReportsNoChanges(result) {
-						otherCommit = switchHead
-						refs.head = switchHead
-					}
-				}
-				return params.runAgent(ctx, backup, objective, prompt, out)
+		for {
+			report, err := params.runAgent(ctx, a, objective, prompt, out)
+			marked = config.ReportsNoChanges(report)
+			credited, recordErr = refs.recordCall(ctx, params.RepoRoot, report, result, params.Enqueue)
+			if recordErr != nil || err == nil || params.Failover == nil {
+				return report, err
 			}
+			backup, writer := params.Failover(err)
+			if backup == nil {
+				return report, err
+			}
+			a, params.Agent, out, params.Failover = backup, backup, writer, nil
 		}
-		return result, err
 	}
 
 	agentOutput, agentErr := run(params.Agent, fixGoalObjective, fixPrompt)
 	if agentErr != nil {
 		return nil, fmt.Errorf("fix agent failed: %w", agentErr)
 	}
-
-	snapshotAfter := func(report string) (map[string]string, string, error) {
-		sha, err := refs.detectNewCommit(ctx, params.RepoRoot)
-		if err != nil {
-			return nil, "", err
-		}
-		if sha != "" && sha != switchHead && config.ReportsNoChanges(report) {
-			otherCommit = sha
-			refs.head = sha
-			sha = ""
-		}
-		if sha != "" && sha != switchHead {
-			if params.Enqueue != nil {
-				params.Enqueue(sha)
-			}
-			return nil, sha, nil
-		}
-		after, err := git.SnapshotDirtyFiles(ctx, params.RepoRoot)
-		if err != nil {
-			return nil, "", fmt.Errorf("snapshot after fix: %w", err)
-		}
-		// The primary's commit is already queued. Retry only the remaining edits.
-		if sha != "" && len(agentChangedFiles(before, after)) > 0 {
-			refs.head = sha
-			sha = ""
-		}
-		return after, sha, nil
+	if recordErr != nil {
+		return nil, recordErr
 	}
-	after, sha, err := snapshotAfter(agentOutput)
+	result.AgentOutput = agentOutput
+	if credited {
+		return result, nil
+	}
+	after, err := git.SnapshotDirtyFiles(ctx, params.RepoRoot)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("snapshot after fix: %w", err)
 	}
-	if sha != "" {
-		return &fixJobResult{CommitCreated: true, NewCommitSHA: sha, AgentOutput: agentOutput}, nil
-	}
-
-	if config.ReportsNoChanges(agentOutput) {
-		// Concurrent edits aren't the agent's to commit.
-		return &fixJobResult{AgentOutput: agentOutput, NoChanges: true, OtherCommit: otherCommit}, nil
-	}
-
-	uncommittedResult := func() (*fixJobResult, error) {
+	finish := func() (*fixJobResult, error) {
 		unchanged, err := git.DirtyFilesUnchanged(ctx, params.RepoRoot, before, after)
 		if err != nil {
 			return nil, fmt.Errorf("snapshot after fix: %w", err)
 		}
-		return &fixJobResult{AgentOutput: agentOutput, NoChanges: unchanged, OtherCommit: otherCommit}, nil
+		if !result.CommitCreated {
+			result.NoChanges = unchanged
+			result.Uncommitted = !unchanged && (marked || result.OtherCommit != "")
+		} else if !unchanged {
+			warnUncommittedFixChanges(ctx, params.RepoRoot, "Warning: Changes were made but not committed. Please review and commit manually.", out)
+		}
+		return result, nil
 	}
 	changed := agentChangedFiles(before, after)
-	if refs.head == "" || len(changed) == 0 {
-		return uncommittedResult()
+	if marked || refs.head == "" || len(changed) == 0 {
+		return finish()
 	}
 
 	fmt.Fprint(out, "\nNo commit was created. Re-running agent with commit instructions...\n\n")
@@ -631,7 +615,7 @@ func fixJobDirect(ctx context.Context, params fixJobParams, fixPrompt string) (*
 	}
 	commitPrompt := buildGenericCommitPromptWithMetadata(params.Metadata, params.FixGuidelines, formatCommitScope(before, changed))
 	retryOutput, retryErr := run(retryAgent, commitGoalObjective, commitPrompt)
-	agentOutput = combinedFixReports(agentOutput, retryOutput)
+	result.AgentOutput = combinedFixReports(agentOutput, retryOutput)
 	if retryErr != nil {
 		// Classify the retry error so quota/session limits abort
 		// instead of being demoted to a warning — otherwise the fix
@@ -649,14 +633,17 @@ func fixJobDirect(ctx context.Context, params fixJobParams, fixPrompt string) (*
 		}
 		fmt.Fprintf(out, "Warning: commit agent failed: %v\n", retryErr)
 	}
-	after, sha, err = snapshotAfter(retryOutput)
+	if recordErr != nil {
+		return nil, recordErr
+	}
+	if credited {
+		return result, nil
+	}
+	after, err = git.SnapshotDirtyFiles(ctx, params.RepoRoot)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("snapshot after fix: %w", err)
 	}
-	if sha != "" {
-		return &fixJobResult{CommitCreated: true, NewCommitSHA: sha, AgentOutput: agentOutput}, nil
-	}
-	return uncommittedResult()
+	return finish()
 }
 
 // resolveFixModel determines the model for a fix operation, skipping
@@ -2244,8 +2231,8 @@ func buildGenericCommitPromptWithMetadata(metadata config.FixCommitMetadata, fix
 // keptState returns "" if the run should close job. Otherwise it returns the
 // state the job keeps.
 func (r *fixJobResult) keptState(minSev string, job *storage.ReviewJob) string {
-	if r.OtherCommit == "" {
-		if !r.NoChanges && !r.EnqueueFailed {
+	if r.CommitCreated || r.OtherCommit == "" {
+		if !r.NoChanges && !r.Uncommitted && !r.EnqueueFailed {
 			return ""
 		}
 		if r.NoChanges && config.SeverityInstruction(minSev) != "" && config.IsMarkerOnlyOutput(r.AgentOutput) {
@@ -2261,7 +2248,7 @@ func (r *fixJobResult) keptState(minSev string, job *storage.ReviewJob) string {
 func buildFixOutcomeResponse(
 	result *fixJobResult, commandLabel, fixGuidelines string,
 ) string {
-	includeReport := result.NoChanges || result.OtherCommit != "" || strings.TrimSpace(fixGuidelines) != ""
+	includeReport := result.NoChanges || result.Uncommitted || result.OtherCommit != "" || strings.TrimSpace(fixGuidelines) != ""
 	status := "Fix applied"
 	if includeReport {
 		switch {
@@ -2292,7 +2279,7 @@ func buildFixOutcomeResponse(
 func buildBatchFixOutcomeResponse(
 	result *fixJobResult, commandLabel, fixGuidelines string,
 ) string {
-	if result.NoChanges || result.OtherCommit != "" || strings.TrimSpace(fixGuidelines) == "" {
+	if result.NoChanges || result.Uncommitted || result.OtherCommit != "" || strings.TrimSpace(fixGuidelines) == "" {
 		return buildFixOutcomeResponse(result, commandLabel, fixGuidelines)
 	}
 

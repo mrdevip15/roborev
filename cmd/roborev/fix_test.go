@@ -919,12 +919,13 @@ func TestFixReviewOutcome(t *testing.T) {
 		name, report, minSeverity, movement string
 		batch, guidelines, closed, close    bool
 		enqueueStatus                       int
-		quiet, commentFails, hook           bool
+		quiet, commentFails, hook, noCommit bool
 	}{
 		{name: "concurrent commit", movement: "commit", report: "Nothing to fix.\nNO_CHANGES_MADE\n"},
 		{name: "concurrent edits", movement: "edits", report: config.NoChangesMarker},
 		{name: "pending edits", movement: "pending", report: config.NoChangesMarker},
 		{name: "batch retry with guidelines", batch: true, guidelines: true, movement: "retry", report: config.NoChangesMarker},
+		{name: "retry declined", movement: "retry", report: config.NoChangesMarker, noCommit: true},
 		{name: "retry concurrent commit", movement: "retry", report: config.NoChangesMarker},
 		{name: "batch concurrent commit", batch: true, movement: "commit", report: config.NoChangesMarker},
 		{name: "checkout", movement: "checkout", report: "No edits."},
@@ -1006,6 +1007,9 @@ func TestFixReviewOutcome(t *testing.T) {
 							repo.WriteFile("fix.txt", "pending")
 							return "Edited fix.txt", nil
 						}
+						if tc.noCommit {
+							return tc.report, nil
+						}
 						fallthrough
 					case "commit":
 						assert.Contains(t, prompt, config.NoChangesMarker)
@@ -1060,10 +1064,12 @@ func TestFixReviewOutcome(t *testing.T) {
 				}
 				return
 			}
-			if tc.movement == "retry" {
+			if tc.movement == "retry" || tc.movement == "pending" || tc.movement == "edits" {
 				assert.Contains(request.Comment, "No commit created")
 				assert.Contains(output.String(), "Changes were made but not committed")
-				assert.Contains(request.Comment, "Edited fix.txt")
+				if tc.movement == "retry" {
+					assert.Contains(request.Comment, "Edited fix.txt")
+				}
 			} else {
 				assert.Equal(1, calls)
 				assert.Contains(request.Comment, "No changes applied")
@@ -1074,7 +1080,7 @@ func TestFixReviewOutcome(t *testing.T) {
 			} else if prose, _, ok := strings.Cut(tc.report, "\n"); ok {
 				assert.Contains(request.Comment, prose)
 			}
-			if tc.movement == "checkout" || tc.movement == "edits" {
+			if tc.noCommit || tc.movement == "checkout" || tc.movement == "edits" {
 				assert.NotContains(request.Comment, "HEAD moved")
 				assert.NotContains(output.String(), "HEAD moved")
 			} else if tc.movement != "" {
@@ -4656,7 +4662,7 @@ func (a *resumableFixPrimary) WithSessionID(id string) agent.Agent {
 }
 
 func TestFixBackupAgent(t *testing.T) {
-	for _, mode := range []string{"missing backup", "rewrite config", "primary committed", "primary declined", "batch", "commit retry fails", "partial retry", "partial commit", "both commit", "both fail", "resume session", "cancel", "plan", "dirty plan"} {
+	for _, mode := range []string{"missing backup", "rewrite config", "primary committed", "primary declined", "backup declined", "batch", "commit retry fails", "partial retry", "partial commit", "both commit", "both fail", "resume session", "cancel", "plan", "dirty plan"} {
 		t.Run(mode, func(t *testing.T) {
 			repo := newPlanTestRepo(t, map[string]string{"source.go": "package source\n"})
 			var queued []string
@@ -4693,6 +4699,8 @@ func TestFixBackupAgent(t *testing.T) {
 				switch mode {
 				case "rewrite config":
 					repo.WriteFiles(map[string]string{".roborev.toml": `fix_backup_agent = "missing-backup"`})
+				case "backup declined":
+					repo.WriteFile("pending", "edit")
 				case "primary declined":
 					repo.Run("commit", "--allow-empty", "-m", "Unrelated")
 					return config.NoChangesMarker, errors.New("quota exceeded")
@@ -4735,9 +4743,9 @@ func TestFixBackupAgent(t *testing.T) {
 					return "Check cancellation", nil
 				}
 				if mode == "primary declined" {
-					return "Nothing left to do", nil
+					return "", nil
 				}
-				if mode == "primary committed" {
+				if mode == "primary committed" || mode == "backup declined" {
 					return config.NoChangesMarker, nil
 				}
 				if mode == "partial retry" || mode == "partial commit" && len(backup) == 1 {
@@ -4769,11 +4777,16 @@ func TestFixBackupAgent(t *testing.T) {
 			}
 			err := fixSingleJob(cmd, repo.Dir, 7, opts, tracker)
 			switch mode {
+			case "backup declined":
+				require.NoError(t, err)
+				assert.Zero(t, state.Closes())
+				assert.Empty(t, queued)
+				assert.Contains(t, out.String(), "Changes were made but not committed")
 			case "primary declined":
 				require.NoError(t, err)
 				require.Len(t, backup, 1)
 				assert.Zero(t, state.Closes())
-				assert.Equal(t, []string{repo.HeadSHA()}, queued)
+				assert.Empty(t, queued)
 				assert.Contains(t, out.String(), "HEAD moved")
 			case "primary committed":
 				require.NoError(t, err)

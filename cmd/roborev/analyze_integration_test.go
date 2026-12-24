@@ -259,7 +259,7 @@ func TestRunAnalyzeAndFix_Integration(t *testing.T) {
 				return
 			}
 			if outcome == "concurrent edits" {
-				require.ErrorContains(t, err, "review the uncommitted changes")
+				require.NoError(t, err)
 				assert.Equal(t, 1, calls)
 				assert.Zero(t, state.Closes())
 				assert.Zero(t, atomic.LoadInt32(&state.EnqueueCount))

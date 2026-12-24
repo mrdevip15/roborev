@@ -1043,7 +1043,7 @@ severity. A commit, a change to a tracked file (even one with uncommitted
 edits), or adding or removing an untracked file that Git doesn't ignore counts
 as a change. Edits to existing untracked files count, too.
 
-Switching to an existing branch before the run ends doesn't count as a fix.
+A commit that already existed when the agent started doesn't count as a fix.
 roborev asks an agent that changes nothing to end its report with
 `NO_CHANGES_MADE`. If you made a commit during that run, the review stays open
 and its comment says the agent didn't make the commit. If the agent omits that
