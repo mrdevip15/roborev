@@ -447,12 +447,8 @@ type fixRefs struct {
 
 // snapshotFixRefs records which commits exist before the agent runs.
 func snapshotFixRefs(ctx context.Context, root, head string) (fixRefs, error) {
-	args := []string{"rev-list", "--no-walk", "--no-commit-header", "--format=^%H", "--all", "--reflog"}
-	if head != "" {
-		args = append(args, head)
-	}
 	runner := git.UserConfigRunner()
-	exclusions, _, err := runner.Run(ctx, root, nil, args...)
+	exclusions, _, err := runner.Run(ctx, root, nil, "rev-list", "--no-walk", "--no-commit-header", "--format=^%H", "--all", "--reflog")
 	return fixRefs{head: head, exclusions: exclusions}, err
 }
 
@@ -2231,13 +2227,11 @@ func buildGenericCommitPromptWithMetadata(metadata config.FixCommitMetadata, fix
 // keptState returns "" if the run should close job. Otherwise it returns the
 // state the job keeps.
 func (r *fixJobResult) keptState(minSev string, job *storage.ReviewJob) string {
-	if r.CommitCreated || r.OtherCommit == "" {
-		if !r.NoChanges && !r.Uncommitted && !r.EnqueueFailed {
-			return ""
-		}
-		if r.NoChanges && config.SeverityInstruction(minSev) != "" && config.IsMarkerOnlyOutput(r.AgentOutput) {
-			return ""
-		}
+	if !r.NoChanges && !r.Uncommitted && !r.EnqueueFailed {
+		return ""
+	}
+	if r.NoChanges && r.OtherCommit == "" && config.SeverityInstruction(minSev) != "" && config.IsMarkerOnlyOutput(r.AgentOutput) {
+		return ""
 	}
 	if job.Closed != nil && *job.Closed {
 		return "closed"

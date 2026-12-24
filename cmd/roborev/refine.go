@@ -1147,11 +1147,6 @@ retryImplementation:
 		fmt.Printf("Agent completed %s\n", timer.elapsed())
 	}
 
-	if err := ctx.Err(); err != nil {
-		_ = wt.Close(parent)
-		return refineFixResult{}, err
-	}
-
 	// Safety checks on main repo (before applying any changes)
 	if before.clean && !git.IsWorkingTreeClean(step.repoPath) {
 		_ = wt.Close(parent)
@@ -1183,9 +1178,6 @@ retryImplementation:
 
 	if agentErr != nil {
 		_ = wt.Close(parent)
-		if err := ctx.Err(); err != nil {
-			return refineFixResult{}, err
-		}
 		failed := fixer.Name()
 		if backup := step.failover(); backup != nil {
 			reportAgentSwitch(os.Stdout, failed, agentErr, backup.Name())
