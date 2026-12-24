@@ -4771,8 +4771,9 @@ func TestFixOpenSkipsNewlyClosedReview(t *testing.T) {
 		calls.Add(1)
 		writeJSON(w, findingsReview)
 	}).Build()
-	_, err := runFixOpenIn(t, repo.Dir, "", false, false, false, fixOptions{agentName: "test"})
+	out, err := runFixOpenIn(t, repo.Dir, "", false, false, false, fixOptions{agentName: "test"})
 	require.NoError(t, err)
+	assert.Contains(t, out, "Skipping job 10 (review closed)")
 	assert.Zero(t, calls.Load())
 }
 
@@ -4804,4 +4805,23 @@ func TestEnqueueIfNeededSkipsHookRange(t *testing.T) {
 	patchServerAddr(t, ts.URL)
 	require.NoError(t, enqueueIfNeeded(t.Context(), ts.URL, repo.Dir, sha))
 	assert.Zero(t, calls.Load())
+}
+
+func TestFixBatchSkipsReviewClosedDuringEarlierBatch(t *testing.T) {
+	repo := createTestRepo(t, map[string]string{"f": "x"})
+	tester := agent.NewTestAgent()
+	jobs := &fixJobsAPI{}
+	newMockDaemonBuilder(t).WithHandler("/api/jobs", jobs.handle).
+		WithHandler("/api/review", func(w http.ResponseWriter, r *http.Request) {
+			review := findingsReview
+			review.Closed = len(tester.Calls()) > 0
+			writeJSON(w, review)
+		}).Build()
+	cmd, out := newTestCmd(t)
+	roots := currentRepoRoots{worktreeRoot: repo.Dir, mainRepoRoot: repo.Dir}
+	tracker := &fixSessionTracker{base: tester, out: io.Discard}
+	require.NoError(t, processFixBatch(t.Context(), cmd, roots, []int64{10, 20}, 1, fixOptions{openOnly: true, agentName: "test"}, tracker))
+	assert.Len(t, tester.Calls(), 1)
+	assert.Contains(t, out.String(), "Skipping job 20 (review closed)")
+	assert.NotContains(t, out.String(), "Batch 2/2")
 }

@@ -830,6 +830,16 @@ func runFixOpen(cmd *cobra.Command, branch string, allBranches, explicitBranch, 
 	}
 }
 
+func (opts fixOptions) skipClosed(cmd *cobra.Command, id int64, closed bool) bool {
+	if !opts.openOnly || !closed {
+		return false
+	}
+	if !opts.quiet {
+		cmd.Printf("Skipping job %d (review closed)\n", id)
+	}
+	return true
+}
+
 // discoverOpenJobIDs returns the IDs of open fix candidates for the current
 // repository that are not in seen, oldest first unless newestFirst.
 func discoverOpenJobIDs(
@@ -1345,7 +1355,7 @@ func fixSingleJob(cmd *cobra.Command, repoRoot string, jobID int64, opts fixOpti
 		return fmt.Errorf("fetch job: %w", err)
 	}
 
-	if opts.openOnly && job.Closed != nil && *job.Closed {
+	if opts.skipClosed(cmd, jobID, job.Closed != nil && *job.Closed) {
 		return nil
 	}
 	if job.Status != storage.JobStatusDone {
@@ -1362,7 +1372,7 @@ func fixSingleJob(cmd *cobra.Command, repoRoot string, jobID int64, opts fixOpti
 		return fmt.Errorf("fetch review: %w", err)
 	}
 
-	if opts.openOnly && review.Closed {
+	if opts.skipClosed(cmd, jobID, review.Closed) {
 		return nil
 	}
 	if review.IncompletePanel() {
@@ -1694,7 +1704,7 @@ func processFixBatch(ctx context.Context, cmd *cobra.Command, roots currentRepoR
 			}
 			continue
 		}
-		if opts.openOnly && job.Closed != nil && *job.Closed {
+		if opts.skipClosed(cmd, id, job.Closed != nil && *job.Closed) {
 			continue
 		}
 		if job.IsGoalReviewJob() {
@@ -1725,7 +1735,7 @@ func processFixBatch(ctx context.Context, cmd *cobra.Command, roots currentRepoR
 			}
 			continue
 		}
-		if opts.openOnly && review.Closed {
+		if opts.skipClosed(cmd, id, review.Closed) {
 			continue
 		}
 		if review.IncompletePanel() {
@@ -1811,6 +1821,23 @@ func processFixBatch(ctx context.Context, cmd *cobra.Command, roots currentRepoR
 	}
 
 	for i, batch := range batches {
+		if opts.openOnly {
+			open := batch[:0]
+			for _, entry := range batch {
+				review, err := fetchReview(ctx, batchAddr, entry.jobID)
+				if err != nil {
+					return fmt.Errorf("refresh review %d: %w", entry.jobID, err)
+				}
+				if !opts.skipClosed(cmd, entry.jobID, review.Closed) {
+					entry.review = review
+					open = append(open, entry)
+				}
+			}
+			batch = open
+			if len(batch) == 0 {
+				continue
+			}
+		}
 		batchJobIDs := make([]int64, len(batch))
 		for j, e := range batch {
 			batchJobIDs[j] = e.jobID
