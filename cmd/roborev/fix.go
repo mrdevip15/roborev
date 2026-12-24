@@ -854,7 +854,7 @@ func discoverOpenJobIDs(
 	ctx context.Context, roots currentRepoRoots, branch string,
 	allBranches, explicitBranch, newestFirst bool, seen map[int64]bool,
 ) ([]int64, int, error) {
-	// Filter locally so default-branch reviews always reach the HEAD check.
+	// Filter locally so default-branch reviews reach the HEAD check.
 	filterBranch := ""
 	if explicitBranch {
 		filterBranch = branch
@@ -1002,7 +1002,7 @@ func filterReachableJobs(
 	}
 	var filtered []storage.ReviewJob
 	for _, j := range jobs {
-		if j.Source == storage.JobSourceCIBranch || branchMatch(matchBranch, j.Branch) {
+		if (j.Source == storage.JobSourceCIBranch && branchOverride == "") || branchMatch(matchBranch, j.Branch) {
 			filtered = append(filtered, j)
 			continue
 		}

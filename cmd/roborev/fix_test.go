@@ -4876,9 +4876,12 @@ func TestFixTopicIncludesDefaultBranchHistory(t *testing.T) {
 		}
 		writeJobs(w, []storage.ReviewJob{job})
 	}).Build()
-	for _, explicit := range []bool{false, true} {
-		ids, _, err := discoverOpenJobIDs(t.Context(), currentRepoRoots{worktreeRoot: repo.Dir, mainRepoRoot: repo.Dir}, "topic", false, explicit, false, nil)
+	for _, tc := range []struct {
+		explicit bool
+		want     []int64
+	}{{explicit: false, want: []int64{1}}, {explicit: true}} {
+		ids, _, err := discoverOpenJobIDs(t.Context(), currentRepoRoots{worktreeRoot: repo.Dir, mainRepoRoot: repo.Dir}, "topic", false, tc.explicit, false, nil)
 		require.NoError(t, err)
-		assert.Equal(t, []int64{1}, ids)
+		assert.Equal(t, tc.want, ids, "explicit --branch: %t", tc.explicit)
 	}
 }
