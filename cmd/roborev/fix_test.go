@@ -4782,3 +4782,26 @@ func TestFixCandidatesIncludeDefaultBranchReviews(t *testing.T) {
 	job.Source = storage.JobSourceCI
 	assert.False(t, isFixCandidateJob(job))
 }
+
+func TestEnqueueIfNeededSkipsHookRange(t *testing.T) {
+	repo := createTestRepo(t, map[string]string{".roborev.toml": `post_commit_review = "branch"`})
+	sha := repo.HeadSHA()
+	var calls atomic.Int32
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/enqueue" {
+			calls.Add(1)
+			w.WriteHeader(http.StatusCreated)
+			writeJSON(w, map[string]int{"id": 99})
+			return
+		}
+		if r.URL.Query().Get("job_type") == storage.JobTypeRange {
+			writeJobs(w, []storage.ReviewJob{{ID: 42, JobType: storage.JobTypeRange, GitRef: "base.." + sha, Source: storage.JobSourcePostCommit, Status: storage.JobStatusQueued}})
+			return
+		}
+		writeJobs(w, nil)
+	}))
+	defer ts.Close()
+	patchServerAddr(t, ts.URL)
+	require.NoError(t, enqueueIfNeeded(t.Context(), ts.URL, repo.Dir, sha))
+	assert.Zero(t, calls.Load())
+}

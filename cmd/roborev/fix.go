@@ -2374,6 +2374,17 @@ func enqueueIfNeeded(ctx context.Context, serverAddr, repoPath, sha string) erro
 	}
 	branchName := gitrepo.CurrentBranch(ctx, repoPath)
 
+	if config.RefineNeedsRangeReview(ctx, repoPath) {
+		client := daemon.NewHTTPClient(getDaemonEndpoint())
+		job, err := client.FindPostCommitRangeReviewForHead(ctx, repoPath, branchName, sha)
+		if err != nil {
+			return fmt.Errorf("check post-commit range review: %w", err)
+		}
+		if job != nil {
+			return nil
+		}
+	}
+
 	reqBody, err := encodeEnqueueRequest(daemon.EnqueueRequest{
 		RepoPath: repoPath,
 		GitRef:   sha,
