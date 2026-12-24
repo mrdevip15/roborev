@@ -462,8 +462,12 @@ func TestFindPendingJobForBranch(t *testing.T) {
 			tt.setup(client)
 
 			newMockDaemonBuilder(t).WithHandler("/api/jobs", func(w http.ResponseWriter, r *http.Request) {
+				status := r.URL.Query().Get("status")
 				var jobs []storage.ReviewJob
 				for _, job := range client.jobs {
+					if status != "" && status != string(job.Status) {
+						continue
+					}
 					job.JobType = storage.JobTypeReview
 					jobs = append(jobs, *job)
 				}
