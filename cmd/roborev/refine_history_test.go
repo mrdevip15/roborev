@@ -305,6 +305,7 @@ func TestRefineReportsSkippedFailureAfterPassingBranchReview(t *testing.T) {
 	initial := repo.CommitFile("next.go", "package source\n", "Add next source")
 	d := newRefineHistoryDaemon(t, initial)
 	d.allowBranchReview = true
+	d.reviews[7].ID = 70
 	d.onReview = func(r *storage.Review) {
 		if r.JobID == 8 {
 			r.VerdictBool = new(1)
@@ -317,7 +318,7 @@ func TestRefineReportsSkippedFailureAfterPassingBranchReview(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
-	assert.Contains(t, output, "Skipped reviews: [7]")
+	assert.Contains(t, output, "refine skipped 1 review(s) that are still open: jobs [7]")
 	assert.NotContains(t, output, "Branch is ready")
 	assert.False(t, d.reviews[7].Closed)
 }

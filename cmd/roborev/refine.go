@@ -529,7 +529,7 @@ func runRefine(ctx context.Context, runCtx RunContext, opts refineOptions) error
 		}
 		return nil
 	}
-	// Track reviews we've given up on this run to avoid re-selecting them
+	// Track job IDs of reviews we've given up on this run to avoid re-selecting them
 	skippedReviews := make(map[int64]bool)
 	// Automatic reviews remain untouched; skips last only for this invocation.
 	skippedFixes := make(map[string]bool)
@@ -711,7 +711,7 @@ func runRefine(ctx context.Context, runCtx RunContext, opts refineOptions) error
 					}
 					if review != nil && stall.pendingFixSHA == "" {
 						// Only a pending fix can be confirmed by a previous pass.
-						if review.Closed || skippedReviews[review.ID] || review.Verdict() != "F" ||
+						if review.Closed || skippedReviews[review.JobID] || review.Verdict() != "F" ||
 							review.Job == nil || !isFixCandidateJob(*review.Job) {
 							review = nil
 						}
@@ -770,7 +770,7 @@ func runRefine(ctx context.Context, runCtx RunContext, opts refineOptions) error
 
 		if currentFailedReview.IncompletePanel() {
 			fmt.Println(incompletePanelMessage(currentFailedReview.JobID))
-			skippedReviews[currentFailedReview.ID] = true
+			skippedReviews[currentFailedReview.JobID] = true
 			currentFailedReview = nil
 			stall.reset()
 			continue
@@ -904,7 +904,7 @@ func runRefine(ctx context.Context, runCtx RunContext, opts refineOptions) error
 			if err := client.AddComment(ctx, currentFailedReview.JobID, "roborev-refine", "No changes made.\n\n"+output); err != nil {
 				fmt.Printf("Warning: failed to add comment to job %d: %v\n", currentFailedReview.JobID, err)
 			}
-			skippedReviews[currentFailedReview.ID] = true
+			skippedReviews[currentFailedReview.JobID] = true
 			currentFailedReview = nil
 			continue
 		}
@@ -1404,8 +1404,8 @@ func runRefineAllBranches(
 		return job.Source == storage.JobSourceCIBranch
 	})
 	if skipped := total - len(jobs); skipped > 0 {
-		fmt.Printf("Skipped %d default-branch review(s). To fix them, check out the default branch "+
-			"and run `roborev refine --since <commit>` with a commit before the reviewed ones.\n", skipped)
+		fmt.Printf("Skipped %d default-branch review(s). To fix them, check out the default branch, "+
+			"pull, and run `roborev refine --since <commit>` with a commit before the reviewed ones.\n", skipped)
 	}
 	jobs, err = localRefineFailures(ctx, repoPath, jobs)
 	if err != nil {
@@ -1568,7 +1568,7 @@ func resolveAllowUnsafeAgents(flag bool, flagChanged bool, cfg *config.Config) b
 // findFailedReviewForBranch finds an open failed review for any of the given commits.
 // Iterates oldest to newest so earlier commits are fixed before later ones.
 // Passing reviews are closed automatically.
-// Reviews in the skip set are ignored (used for reviews we've given up on this run).
+// Reviews whose job IDs are in the skip set are ignored (used for reviews we've given up on this run).
 func findFailedReviewForBranch(ctx context.Context, client daemon.Client, repoPath string, commits []string, skip map[int64]bool) (*storage.Review, error) {
 	jobs, err := queryOpenJobMetadata(ctx, refineMainRoot(ctx, repoPath), "", generated.ListJobsQuery{SharedHistory: new(true), IncludeFindings: new(generated.ListJobsQueryIncludeFindingsTrue)})
 	if err != nil {
@@ -1594,7 +1594,7 @@ func findFailedReviewForBranch(ctx context.Context, client daemon.Client, repoPa
 				if err != nil {
 					return nil, fmt.Errorf("fetching review for %s: %w", gitrepo.ShortSHA(sha), err)
 				}
-				if review != nil && !review.Closed && !skip[review.ID] && review.Verdict() == "F" {
+				if review != nil && !review.Closed && !skip[review.JobID] && review.Verdict() == "F" {
 					return review, nil
 				}
 			}
@@ -1605,7 +1605,8 @@ func findFailedReviewForBranch(ctx context.Context, client daemon.Client, repoPa
 
 func reportRefineResult(skipped map[int64]bool) {
 	if len(skipped) > 0 {
-		fmt.Printf("\nSkipped reviews: %v\n", slices.Sorted(maps.Keys(skipped)))
+		fmt.Printf("\nBranch review passed, but refine skipped %d review(s) that are still open: jobs %v\n",
+			len(skipped), slices.Sorted(maps.Keys(skipped)))
 		return
 	}
 	fmt.Println("\nAll reviews passed! Branch is ready.")

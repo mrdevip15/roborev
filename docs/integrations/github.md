@@ -616,8 +616,6 @@ Check out the default branch, pull, and run `roborev fix`, or run
 
 From another branch, run `roborev fix`. Your checkout must contain the reviewed
 commit, even with `--all-branches`. `fix` prints how many reviews it skipped.
-`roborev refine --all-branches` doesn't fix default-branch reviews, and prints
-how many it skipped.
 
 ## Keeping the Daemon Running
 
