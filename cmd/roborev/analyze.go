@@ -676,7 +676,6 @@ func runAnalyzeAndFix(cmd *cobra.Command, ep daemon.DaemonEndpoint, repoRoot str
 		return err
 	}
 	commitCreated := headAfter != ""
-	otherCommit := commitCreated && config.ReportsNoChanges(report)
 	var after map[string]string
 	var snapshotErr error
 	// If no commit was created, check for uncommitted changes and retry with commit instructions
@@ -689,7 +688,8 @@ func runAnalyzeAndFix(cmd *cobra.Command, ep daemon.DaemonEndpoint, repoRoot str
 			}
 
 			commitPrompt := buildCommitPromptWithMetadata(analysisType, metadata, formatCommitScope(before, changed))
-			if _, err := runFixAgent(cmd, repoRoot, fixAgentName, fixModel, opts.reasoning, commitPrompt, opts.quiet); err != nil {
+			report, err = runFixAgent(cmd, repoRoot, fixAgentName, fixModel, opts.reasoning, commitPrompt, opts.quiet)
+			if err != nil {
 				if !opts.quiet {
 					cmd.Printf("\nWarning: commit agent failed: %v\n", err)
 				}
@@ -718,11 +718,8 @@ func runAnalyzeAndFix(cmd *cobra.Command, ep daemon.DaemonEndpoint, repoRoot str
 	if snapshotErr != nil {
 		return fmt.Errorf("snapshot after fix: %w (analysis job %d stays open)", snapshotErr, jobID)
 	}
-	if unchanged || otherCommit {
+	if unchanged || (commitCreated && config.ReportsNoChanges(report)) {
 		sha := headAfter
-		if sha == "" {
-			sha = refs.movedHead(ctx, repoRoot)
-		}
 		if sha != "" {
 			result := &fixJobResult{NoChanges: true, OtherCommit: sha, AgentOutput: report}
 			response := buildFixOutcomeResponse(result, "roborev analyze --fix", "")
@@ -860,6 +857,7 @@ func buildCommitPromptWithMetadata(
 	fmt.Fprintf(&sb, "- Reference the '%s' analysis that prompted the changes\n", analysisType.Name)
 	sb.WriteString("- Summarize what was changed and why\n")
 	sb.WriteString("- Be concise but informative\n")
+	sb.WriteString(config.NoChangesInstruction)
 	sb.WriteString(formatFixCommitMetadataInstructions(metadata))
 	return sb.String()
 }

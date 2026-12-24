@@ -133,11 +133,21 @@ func TestRunStreamingCLIPreservesWaitErrWhenContextCancelsAfterParse(t *testing.
 	assert.Contains(t, result.WaitErr.Error(), "exit status 1")
 }
 
-func TestDroidInheritedOutput(t *testing.T) {
-	skipIfWindows(t)
+func inheritedOutputCommand(t *testing.T, output string, exit int) string {
+	t.Helper()
 	prev := subprocessWaitDelay
 	subprocessWaitDelay = 50 * time.Millisecond
 	t.Cleanup(func() { subprocessWaitDelay = prev })
+	return writeTempCommand(t, fmt.Sprintf(`#!/bin/sh
+case "$1" in *etxtbsy*) exit 0;; esac
+sleep 1 2>/dev/null &
+printf '%%s\n' '%s'
+exit %d
+`, output, exit))
+}
+
+func TestDroidInheritedOutput(t *testing.T) {
+	skipIfWindows(t)
 	for _, tc := range []struct {
 		name   string
 		exit   int
@@ -148,12 +158,7 @@ func TestDroidInheritedOutput(t *testing.T) {
 		{name: "canceled", cancel: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cmd := writeTempCommand(t, fmt.Sprintf(`#!/bin/sh
-case "$1" in *etxtbsy*) exit 0;; esac
-sleep 1 &
-echo complete
-exit %d
-`, tc.exit))
+			cmd := inheritedOutputCommand(t, "complete", tc.exit)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			if tc.cancel {

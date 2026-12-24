@@ -121,7 +121,7 @@ func TestWaitForAnalysisJob(t *testing.T) {
 
 func TestRunAnalyzeAndFix_Integration(t *testing.T) {
 	setupFastPolling(t)
-	for _, outcome := range []string{"other commit", "checkout", "no change", "quiet no change", "unborn no change", "restaged", "first commit", "retry", "snapshot error", "comparison error", "restored", "commit", "quiet commit"} {
+	for _, outcome := range []string{"other commit", "retry other commit", "checkout", "no change", "quiet no change", "unborn no change", "restaged", "first commit", "retry", "snapshot error", "comparison error", "restored", "commit", "quiet commit"} {
 		t.Run(outcome, func(t *testing.T) {
 			unborn := outcome == "unborn no change" || outcome == "first commit"
 			committed := outcome == "first commit" || outcome == "commit" || outcome == "quiet commit"
@@ -186,6 +186,12 @@ func TestRunAnalyzeAndFix_Integration(t *testing.T) {
 			agent.RegisterForTest(t, &agent.FakeAgent{NameStr: name, ReviewFn: func(_ context.Context, _, _, prompt string, _ io.Writer) (string, error) {
 				calls++
 				switch outcome {
+				case "retry other commit":
+					if calls == 1 {
+						repo.WriteFile("main.go", "package main\n// fixed\n")
+						return "Edited main.go", nil
+					}
+					fallthrough
 				case "other commit":
 					assert.Contains(t, prompt, "NO_CHANGES_MADE")
 					repo.Run("commit", "--allow-empty", "-m", "unrelated")
@@ -246,8 +252,19 @@ func TestRunAnalyzeAndFix_Integration(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			require.Equal(t, 1, calls)
-			if outcome == "checkout" || outcome == "other commit" {
+			if outcome == "retry other commit" {
+				require.Equal(t, 2, calls)
+			} else {
+				require.Equal(t, 1, calls)
+			}
+			if outcome == "checkout" {
+				assert.Zero(t, state.Closes())
+				assert.Zero(t, atomic.LoadInt32(&state.EnqueueCount))
+				assert.Empty(t, comment)
+				assert.NotContains(t, confirmation, "HEAD moved")
+				return
+			}
+			if outcome == "other commit" || outcome == "retry other commit" {
 				assert.Zero(t, state.Closes())
 				assert.Zero(t, atomic.LoadInt32(&state.EnqueueCount))
 				assert.Contains(t, comment, "No edits.")

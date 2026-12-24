@@ -556,13 +556,13 @@ func fixJobDirect(ctx context.Context, params fixJobParams, fixPrompt string) (*
 	}
 
 	var otherCommit string
-	snapshotAfter := func(first bool) (map[string]string, string, error) {
+	snapshotAfter := func(report string) (map[string]string, string, error) {
 		sha, err := refs.detectNewCommit(ctx, params.RepoRoot)
 		if err != nil {
 			return nil, "", err
 		}
 		if sha != "" && sha != switchHead {
-			if first && switchHead == "" && config.ReportsNoChanges(agentOutput) {
+			if config.ReportsNoChanges(report) {
 				otherCommit = sha
 				return nil, "", nil
 			}
@@ -582,7 +582,7 @@ func fixJobDirect(ctx context.Context, params fixJobParams, fixPrompt string) (*
 		}
 		return after, sha, nil
 	}
-	after, sha, err := snapshotAfter(true)
+	after, sha, err := snapshotAfter(agentOutput)
 	if err != nil {
 		return nil, err
 	}
@@ -598,11 +598,7 @@ func fixJobDirect(ctx context.Context, params fixJobParams, fixPrompt string) (*
 		if err != nil {
 			return nil, fmt.Errorf("snapshot after fix: %w", err)
 		}
-		result := &fixJobResult{AgentOutput: agentOutput, NoChanges: unchanged}
-		if unchanged && switchHead == "" {
-			result.OtherCommit = refs.movedHead(ctx, params.RepoRoot)
-		}
-		return result, nil
+		return &fixJobResult{AgentOutput: agentOutput, NoChanges: unchanged}, nil
 	}
 	changed := agentChangedFiles(before, after)
 	if refs.head == "" || len(changed) == 0 {
@@ -651,9 +647,12 @@ func fixJobDirect(ctx context.Context, params fixJobParams, fixPrompt string) (*
 		}
 		fmt.Fprintf(out, "Warning: commit agent failed: %v\n", retryErr)
 	}
-	after, sha, err = snapshotAfter(false)
+	after, sha, err = snapshotAfter(retryOutput)
 	if err != nil {
 		return nil, err
+	}
+	if otherCommit != "" {
+		return &fixJobResult{NoChanges: true, OtherCommit: otherCommit, AgentOutput: agentOutput}, nil
 	}
 	if sha != "" {
 		return &fixJobResult{CommitCreated: true, NewCommitSHA: sha, AgentOutput: agentOutput}, nil
@@ -2238,6 +2237,7 @@ func buildGenericCommitPromptWithMetadata(metadata config.FixCommitMetadata, fix
 	sb.WriteString("The commit message should:\n")
 	sb.WriteString("- Summarize what was changed and why\n")
 	sb.WriteString("- Be concise but informative\n")
+	sb.WriteString(config.NoChangesInstruction)
 	sb.WriteString(formatFixCommitMetadataInstructions(metadata))
 	return autofix.AppendGuidelines(sb.String(), fixGuidelines)
 }

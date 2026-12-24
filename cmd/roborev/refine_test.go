@@ -1367,10 +1367,14 @@ func TestRefineInterruptedAgent(t *testing.T) {
 		require.NoError(t, err)
 		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, exe, "-test.run=^TestRefineInterruptedAgent$")
-		cmd.Env = append(os.Environ(), child+"=1")
-		out, err := cmd.CombinedOutput()
-		require.NoError(t, err, "%s", out)
+		for _, phase := range []string{"fix", "plan"} {
+			cmd := exec.CommandContext(ctx, exe, "-test.run=^TestRefineInterruptedAgent$")
+			cmd.Env = append(os.Environ(), child+"="+phase)
+			out, err := cmd.CombinedOutput()
+			require.NoError(t, err, "%s", out)
+			assert.NotContains(t, string(out), "Planning error:")
+			assert.NotContains(t, string(out), "Will retry")
+		}
 		return
 	}
 
@@ -1392,7 +1396,11 @@ func TestRefineInterruptedAgent(t *testing.T) {
 		return "", ctx.Err()
 	}})
 	cmd := refineCmd()
-	cmd.SetArgs([]string{"--since", base, "--agent", name, "--quiet"})
+	args := []string{"--since", base, "--agent", name, "--quiet"}
+	if os.Getenv(child) == "plan" {
+		args = append(args, "--plan")
+	}
+	cmd.SetArgs(args)
 	require.ErrorIs(t, cmd.Execute(), context.Canceled)
 	assert.Equal(t, 1, calls)
 	assert.Equal(t, 1, strings.Count(repo.Run("worktree", "list", "--porcelain"), "worktree "))

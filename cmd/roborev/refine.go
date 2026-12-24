@@ -145,6 +145,7 @@ Use --all-branches to discover and refine all branches with failed reviews.`,
 			if len(signals) > 0 {
 				ctx, stop := signal.NotifyContext(cmd.Context(), signals...)
 				defer stop()
+				context.AfterFunc(ctx, stop)
 				cmd.SetContext(ctx)
 			}
 			if opts.planOnly {
@@ -848,6 +849,9 @@ func runRefine(ctx context.Context, runCtx RunContext, opts refineOptions) error
 			planCmd.SetContext(ctx)
 			planCmd.SetOut(os.Stdout)
 			addressPrompt, planErr = planFixAtRevision(ctx, planCmd, repoPath, before.head, addressAgent, planningPrompt, addressPrompt, []int64{currentFailedReview.JobID}, fixOptions{quiet: opts.quiet}, cfg, failover)
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			if planErr != nil {
 				fmt.Printf("Planning error: %v\n", planErr)
 				if _, stateChanged := errors.AsType[*planningStateError](planErr); stateChanged {

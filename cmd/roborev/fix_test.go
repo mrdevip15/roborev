@@ -922,6 +922,11 @@ func TestFixReviewOutcome(t *testing.T) {
 		quiet, commentFails, hook           bool
 	}{
 		{name: "concurrent commit", movement: "commit", report: "Nothing to fix.\nNO_CHANGES_MADE\n"},
+		{name: "inline code", movement: "commit", report: "No edits.\n `NO_CHANGES_MADE`. "},
+		{name: "bold", movement: "commit", report: "**NO_CHANGES_MADE**"},
+		{name: "italic", movement: "commit", report: "_NO_CHANGES_MADE_"},
+		{name: "period", movement: "commit", report: "NO_CHANGES_MADE."},
+		{name: "retry concurrent commit", movement: "retry", report: config.NoChangesMarker},
 		{name: "batch concurrent commit", batch: true, movement: "commit", report: config.NoChangesMarker},
 		{name: "existing edits committed", movement: "dirty", report: config.NoChangesMarker},
 		{name: "batch existing edits committed", batch: true, movement: "dirty", report: config.NoChangesMarker},
@@ -997,6 +1002,12 @@ func TestFixReviewOutcome(t *testing.T) {
 					switch tc.movement {
 					case "checkout":
 						repo.Run("checkout", "existing")
+					case "retry":
+						if !strings.Contains(prompt, "# Commit Request") {
+							repo.WriteFile("fix.txt", "pending")
+							return "Edited fix.txt", nil
+						}
+						fallthrough
 					case "commit", "dirty":
 						assert.Contains(t, prompt, config.NoChangesMarker)
 						repo.Run("commit", "--allow-empty", "-m", "unrelated")
@@ -1052,7 +1063,10 @@ func TestFixReviewOutcome(t *testing.T) {
 			}
 			assert.Contains(request.Comment, "No changes applied")
 			assert.Contains(request.Comment, strings.TrimSpace(tc.report))
-			if tc.movement != "" {
+			if tc.movement == "checkout" {
+				assert.NotContains(request.Comment, "HEAD moved")
+				assert.NotContains(output.String(), "HEAD moved")
+			} else if tc.movement != "" {
 				message := "HEAD moved to " + gitrepo.ShortSHA(repo.HeadSHA()) + " while the fix agent ran, but the agent didn't make that commit."
 				assert.Contains(request.Comment, message)
 				assert.Contains(output.String(), message)
