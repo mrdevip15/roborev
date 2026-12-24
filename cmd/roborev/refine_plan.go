@@ -173,6 +173,13 @@ func planRefineReviewAtTarget(
 	comments []storage.Response,
 	failed map[string]bool,
 ) (err error) {
+	parent := ctx
+	ctx, release := catchInterrupt(parent)
+	defer func() {
+		if stopped := release(); stopped != nil {
+			err = stopped
+		}
+	}()
 	planningRepoPath := repoPath
 	if opts.allBranches {
 		worktree, createErr := gitworktree.Create(ctx, repoPath, target, gitworktree.Options{
@@ -183,7 +190,7 @@ func planRefineReviewAtTarget(
 		}
 		planningRepoPath = worktree.Dir
 		defer func() {
-			if closeErr := worktree.Close(context.Background()); closeErr != nil && err == nil {
+			if closeErr := worktree.Close(parent); closeErr != nil && err == nil {
 				err = fmt.Errorf("close target branch planning context: %w", closeErr)
 			}
 		}()

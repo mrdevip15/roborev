@@ -318,7 +318,7 @@ task or analysis jobs, which have free-form output without severity labels.
 - **Use `--since`**: To refine specific commits on any branch, including main
 - **Submodule access**: Private submodules must be reachable non-interactively
 
-Press Ctrl-C to stop refine. If the agent is still working in the temporary
+Press Ctrl-C to stop refine. If the agent is planning or fixing in a temporary
 worktree, refine stops the agent and removes that worktree along with its
 unfinished edits. If you press Ctrl-C after refine applies the patch but before
 it commits, the patch stays staged on the branch being fixed, even with

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -61,25 +62,27 @@ type refineOptions struct {
 	skipTrivialRereview bool
 }
 
-func runRefineCommand(cmd *cobra.Command, opts refineOptions) error {
-	if opts.planOnly {
-		return runRefinePlanOnly(cmd, opts)
-	}
-	if opts.list {
-		return runRefineList(cmd, opts)
-	}
-	if opts.allBranches {
-		return runRefineAllBranches(cmd, opts)
-	}
+var errRefineStopped = &exitError{code: 1, cause: errors.New("refine stopped"), noHelp: true}
 
-	cwd, err := os.Getwd()
-	if err != nil {
-		return fmt.Errorf("get working directory: %w", err)
+func catchInterrupt(parent context.Context) (context.Context, func() error) {
+	var signals []os.Signal
+	for _, sig := range []os.Signal{os.Interrupt, syscall.SIGHUP, syscall.SIGTERM} {
+		if !signal.Ignored(sig) {
+			signals = append(signals, sig)
+		}
 	}
-
-	return runRefine(cmd.Context(), RunContext{
-		WorkingDir: cwd,
-	}, opts)
+	if len(signals) == 0 {
+		return parent, parent.Err
+	}
+	ctx, stop := signal.NotifyContext(parent, signals...)
+	context.AfterFunc(ctx, stop)
+	return ctx, sync.OnceValue(func() error {
+		defer stop()
+		if ctx.Err() != nil && parent.Err() == nil {
+			return errRefineStopped
+		}
+		return parent.Err()
+	})
 }
 
 func refineCmd() *cobra.Command {
@@ -157,25 +160,24 @@ Use --all-branches to discover and refine all branches with failed reviews.`,
 			if opts.list && (opts.plan || opts.planOnly) {
 				return fmt.Errorf("--list cannot be used with --plan or --plan-only")
 			}
-			var signals []os.Signal
-			for _, sig := range []os.Signal{os.Interrupt, syscall.SIGHUP, syscall.SIGTERM} {
-				if !signal.Ignored(sig) {
-					signals = append(signals, sig)
-				}
+			if opts.planOnly {
+				return runRefinePlanOnly(cmd, opts)
 			}
-			if len(signals) > 0 {
-				ctx, stop := signal.NotifyContext(cmd.Context(), signals...)
-				defer stop()
-				context.AfterFunc(ctx, stop)
-				cmd.SetContext(ctx)
+			if opts.list {
+				return runRefineList(cmd, opts)
 			}
-			err := runRefineCommand(cmd, opts)
-			if cmd.Context().Err() == context.Canceled {
-				if _, ok := errors.AsType[*exitError](err); !ok {
-					return &exitError{code: 1, cause: errors.New("refine stopped"), noHelp: true}
-				}
+			if opts.allBranches {
+				return runRefineAllBranches(cmd, opts)
 			}
-			return err
+
+			cwd, err := os.Getwd()
+			if err != nil {
+				return fmt.Errorf("get working directory: %w", err)
+			}
+
+			return runRefine(cmd.Context(), RunContext{
+				WorkingDir: cwd,
+			}, opts)
 		},
 	}
 
@@ -856,11 +858,12 @@ func runRefine(ctx context.Context, runCtx RunContext, opts refineOptions) error
 				return planErr
 			}
 			planCmd := &cobra.Command{}
-			planCmd.SetContext(ctx)
+			planCtx, release := catchInterrupt(ctx)
+			planCmd.SetContext(planCtx)
 			planCmd.SetOut(os.Stdout)
-			addressPrompt, planErr = planFixAtRevision(ctx, planCmd, repoPath, before.head, addressAgent, planningPrompt, addressPrompt, []int64{currentFailedReview.JobID}, fixOptions{quiet: opts.quiet}, cfg, failover)
-			if ctx.Err() != nil {
-				return ctx.Err()
+			addressPrompt, planErr = planFixAtRevision(planCtx, planCmd, repoPath, before.head, addressAgent, planningPrompt, addressPrompt, []int64{currentFailedReview.JobID}, fixOptions{quiet: opts.quiet}, cfg, failover)
+			if err := release(); err != nil {
+				return err
 			}
 			if planErr != nil {
 				fmt.Printf("Planning error: %v\n", planErr)
@@ -1065,9 +1068,13 @@ func readRefineRepoState(ctx context.Context, repoPath string) (refineRepoState,
 
 // fixInWorktree runs the agent in a temporary worktree and commits its changes
 // to the user's checkout.
-func fixInWorktree(ctx context.Context, step refineFixStep) (refineFixResult, error) {
-	// Git must still be able to remove the worktree after an interrupt.
-	cleanupCtx := context.WithoutCancel(ctx)
+func fixInWorktree(parent context.Context, step refineFixStep) (result refineFixResult, err error) {
+	ctx, release := catchInterrupt(parent)
+	defer func() {
+		if stopped := release(); stopped != nil {
+			err = stopped
+		}
+	}()
 	before, fixer := step.before, step.agent
 retryImplementation:
 	// Create temp worktree to isolate agent from user's working tree
@@ -1081,24 +1088,24 @@ retryImplementation:
 
 	submodulesBeforeAgent, err := snapshotRefineSubmodules(ctx, worktreePath)
 	if err != nil {
-		_ = wt.Close(cleanupCtx)
+		_ = wt.Close(parent)
 		return refineFixResult{}, fmt.Errorf("snapshot submodule state: %w", err)
 	}
 	if dirtySubmodules := dirtyRefineSubmodules(submodulesBeforeAgent); len(dirtySubmodules) > 0 {
-		_ = wt.Close(cleanupCtx)
+		_ = wt.Close(parent)
 		return refineFixResult{}, dirtyRefineSubmodulesError(dirtySubmodules)
 	}
 
 	// Save exclusions before the agent can create or move branches.
 	refs, err := snapshotFixRefs(ctx, worktreePath, before.head)
 	if err != nil {
-		_ = wt.Close(cleanupCtx)
+		_ = wt.Close(parent)
 		return refineFixResult{}, fmt.Errorf("snapshot worktree refs: %w", err)
 	}
 
 	prepared, prepareErr := step.builder.Prepare(step.prompt, prompt.SnapshotTarget{RepoPath: worktreePath, ConfigRepoPath: step.repoPath})
 	if prepareErr != nil {
-		_ = wt.Close(cleanupCtx)
+		_ = wt.Close(parent)
 		return refineFixResult{}, prepareErr
 	}
 
@@ -1141,23 +1148,23 @@ retryImplementation:
 	}
 
 	if err := ctx.Err(); err != nil {
-		_ = wt.Close(cleanupCtx)
+		_ = wt.Close(parent)
 		return refineFixResult{}, err
 	}
 
 	// Safety checks on main repo (before applying any changes)
 	if before.clean && !git.IsWorkingTreeClean(step.repoPath) {
-		_ = wt.Close(cleanupCtx)
+		_ = wt.Close(parent)
 		return refineFixResult{}, fmt.Errorf("working tree changed during refine - aborting to prevent data loss")
 	}
 	headAfterAgent, resolveErr := gitrepo.Resolve(ctx, step.repoPath, "HEAD")
 	if resolveErr != nil {
-		_ = wt.Close(cleanupCtx)
+		_ = wt.Close(parent)
 		return refineFixResult{}, fmt.Errorf("cannot determine HEAD after agent run: %w", resolveErr)
 	}
 	branchAfterAgent := gitrepo.CurrentBranch(ctx, step.repoPath)
 	if headAfterAgent != before.head || branchAfterAgent != before.branch {
-		_ = wt.Close(cleanupCtx)
+		_ = wt.Close(parent)
 		return refineFixResult{}, fmt.Errorf("HEAD changed during refine (was %s on %s, now %s on %s) - aborting to prevent applying patch to wrong commit",
 			gitrepo.ShortSHA(before.head), before.branch, gitrepo.ShortSHA(headAfterAgent), branchAfterAgent)
 	}
@@ -1166,16 +1173,19 @@ retryImplementation:
 		ctx, step.repoPath, before.submodules,
 	)
 	if err != nil {
-		_ = wt.Close(cleanupCtx)
+		_ = wt.Close(parent)
 		return refineFixResult{}, fmt.Errorf("check submodule changes: %w", err)
 	}
 	if len(changedMainSubmodules) > 0 {
-		_ = wt.Close(cleanupCtx)
+		_ = wt.Close(parent)
 		return refineFixResult{}, refineSubmoduleChangesError(changedMainSubmodules)
 	}
 
 	if agentErr != nil {
-		_ = wt.Close(cleanupCtx)
+		_ = wt.Close(parent)
+		if err := ctx.Err(); err != nil {
+			return refineFixResult{}, err
+		}
 		failed := fixer.Name()
 		if backup := step.failover(); backup != nil {
 			reportAgentSwitch(os.Stdout, failed, agentErr, backup.Name())
@@ -1189,11 +1199,11 @@ retryImplementation:
 		ctx, worktreePath, submodulesBeforeAgent,
 	)
 	if err != nil {
-		_ = wt.Close(cleanupCtx)
+		_ = wt.Close(parent)
 		return refineFixResult{}, fmt.Errorf("check submodule changes: %w", err)
 	}
 	if len(changedSubmodules) > 0 {
-		_ = wt.Close(cleanupCtx)
+		_ = wt.Close(parent)
 		return refineFixResult{}, refineSubmoduleChangesError(changedSubmodules)
 	}
 
@@ -1202,7 +1212,7 @@ retryImplementation:
 	if !capture {
 		capture, err = refs.hasNewCommit(ctx, worktreePath, "HEAD")
 		if err != nil {
-			_ = wt.Close(cleanupCtx)
+			_ = wt.Close(parent)
 			return refineFixResult{}, fmt.Errorf("check for new worktree commits: %w", err)
 		}
 	}
@@ -1210,7 +1220,10 @@ retryImplementation:
 	if capture {
 		patch, err = wt.CapturePatch(ctx)
 	}
-	_ = wt.Close(cleanupCtx)
+	_ = wt.Close(parent)
+	if stopped := release(); stopped != nil {
+		return refineFixResult{}, stopped
+	}
 	if err != nil {
 		return refineFixResult{}, fmt.Errorf("capture worktree patch: %w", err)
 	}
@@ -1219,23 +1232,16 @@ retryImplementation:
 	}
 
 	// Stage the patch so new ignore rules can't hide files the agent committed.
-	if _, _, err := git.UserConfigRunner().Run(ctx, step.repoPath, strings.NewReader(patch), "apply", "--index", "--binary", "-"); err != nil {
+	if _, _, err := git.UserConfigRunner().Run(parent, step.repoPath, strings.NewReader(patch), "apply", "--index", "--binary", "-"); err != nil {
 		return refineFixResult{}, fmt.Errorf("apply worktree patch: %w", err)
 	}
 
 	commitMsg := fmt.Sprintf("Address review findings (job %d)\n\n%s", step.jobID, summarizeAgentOutput(output))
-	newCommit, err := commitWithHookRetry(ctx, step.repoPath, commitMsg, fixer, step.quiet, step.commit, step.failover)
+	newCommit, err := commitWithHookRetry(parent, step.repoPath, commitMsg, fixer, step.quiet, step.commit, step.failover)
 	if err != nil {
-		return refineFixResult{}, refineCommitError(ctx, err)
+		return refineFixResult{}, fmt.Errorf("failed to commit changes: %w", err)
 	}
 	return refineFixResult{newCommit: newCommit, output: output}, nil
-}
-
-func refineCommitError(ctx context.Context, err error) error {
-	if ctx.Err() == context.Canceled {
-		return &exitError{code: 1, cause: errors.New("refine stopped; changes remain staged on the current branch"), noHelp: true}
-	}
-	return fmt.Errorf("failed to commit changes: %w", err)
 }
 
 func refineMainRoot(ctx context.Context, root string) string {
@@ -1494,7 +1500,7 @@ func runRefineAllBranches(
 				return err
 			}
 			if waitAbandoned(ctx, err) {
-				// Restoring the original branch would carry the staged fix with it.
+				// An interrupted plan can leave edits that a checkout would carry along.
 				if !git.IsWorkingTreeClean(repoPath) {
 					return err
 				}
@@ -1559,7 +1565,7 @@ func runRefineAllBranches(
 
 func waitAbandoned(ctx context.Context, err error) bool {
 	_, unreachable := errors.AsType[*daemon.DaemonUnreachableError](err)
-	return ctx.Err() != nil || unreachable
+	return ctx.Err() != nil || unreachable || errors.Is(err, errRefineStopped)
 }
 
 // resolveAllowUnsafeAgents determines whether to allow unsafe agents.

@@ -1370,7 +1370,7 @@ func TestRefineInterruptedAgent(t *testing.T) {
 		require.NoError(t, err)
 		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 		defer cancel()
-		for _, phase := range []string{"term", "plan", "commit"} {
+		for _, phase := range []string{"term", "plan", "all", "plan-only"} {
 			cmd := exec.CommandContext(ctx, exe, "-test.run=^TestRefineInterruptedAgent$")
 			cmd.Env = append(os.Environ(), child+"="+phase, "TMPDIR="+t.TempDir())
 			out, err := cmd.CombinedOutput()
@@ -1392,22 +1392,27 @@ func TestRefineInterruptedAgent(t *testing.T) {
 	base := repo.HeadSHA()
 	head := repo.CommitFile("next.go", "package main\n", "Add source")
 	t.Chdir(repo.Dir)
-	duringCommit := os.Getenv(child) == "commit"
-	if duringCommit {
+	allBranches := os.Getenv(child) == "all" || os.Getenv(child) == "plan-only"
+	if allBranches {
 		repo.Run("branch", "-M", "feature")
 		repo.Run("checkout", "-b", "main", base)
 		verdict := "F"
 		job := storage.ReviewJob{ID: 7, GitRef: head, Branch: "feature", Status: storage.JobStatusDone, JobType: storage.JobTypeReview, Verdict: &verdict}
 		review := &storage.Review{ID: 7, JobID: 7, Job: &job, Output: "High: missing cancellation check"}
 		review.VerdictBool = testutil.ReviewFixtureVerdict(review.Output)
-		_ = newMockDaemonBuilder(t).WithJobs([]storage.ReviewJob{job}).
+		repo.Run("branch", "next", head)
+		next := job
+		next.ID, next.Branch = 8, "next"
+		later := time.Now()
+		next.FinishedAt = &later
+		_ = newMockDaemonBuilder(t).WithJobs([]storage.ReviewJob{job, next}).
 			WithHandler("/api/review", func(w http.ResponseWriter, _ *http.Request) {
 				writeJSON(w, review)
 			}).
 			WithHandler("/api/comments", func(w http.ResponseWriter, _ *http.Request) {
 				writeJSON(w, map[string]any{"responses": []storage.Response{}})
 			}).Build()
-		repo.WriteNamedHook("pre-commit", fmt.Sprintf("#!/bin/sh\nkill -INT %d\nsleep 0.2\n", os.Getpid()))
+
 	} else {
 		newRefineHistoryDaemon(t, head)
 	}
@@ -1416,9 +1421,6 @@ func TestRefineInterruptedAgent(t *testing.T) {
 	agent.RegisterForTest(t, &agent.FakeAgent{NameStr: name, ReviewFn: func(ctx context.Context, dir, _, _ string, _ io.Writer) (string, error) {
 		calls++
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "main.go"), []byte("unfinished"), 0o600))
-		if duringCommit {
-			return "Edited main.go", nil
-		}
 		self, err := os.FindProcess(os.Getpid())
 		require.NoError(t, err)
 		sig := os.Interrupt
@@ -1431,25 +1433,28 @@ func TestRefineInterruptedAgent(t *testing.T) {
 	}})
 	cmd := refineCmd()
 	args := []string{"--since", base, "--agent", name}
-	if duringCommit {
+	if allBranches {
 		args = []string{"--all-branches", "--agent", name}
+		if os.Getenv(child) == "plan-only" {
+			args = append(args, "--plan-only")
+		}
 	} else if os.Getenv(child) == "plan" {
 		args = append(args, "--plan")
 	}
 	cmd.SetArgs(args)
-	checkRefineStopped(t, cmd, duringCommit)
+	checkRefineStopped(t, cmd)
 	assert.Equal(t, 1, calls)
 	assert.Equal(t, 1, strings.Count(repo.Run("worktree", "list", "--porcelain"), "worktree "))
-	assert.Equal(t, head, repo.HeadSHA())
-	if duringCommit {
-		assert.Equal(t, "feature", repo.Run("branch", "--show-current"))
-		assert.Equal(t, "unfinished", repo.Run("show", ":main.go"))
+	if allBranches {
+		assert.Equal(t, "main", repo.Run("branch", "--show-current"))
+		assert.Equal(t, base, repo.HeadSHA())
 	} else {
-		assert.Empty(t, repo.Run("status", "--porcelain"))
+		assert.Equal(t, head, repo.HeadSHA())
 	}
+	assert.Empty(t, repo.Run("status", "--porcelain"))
 }
 
-func checkRefineStopped(t *testing.T, cmd *cobra.Command, duringCommit bool) {
+func checkRefineStopped(t *testing.T, cmd *cobra.Command) {
 	t.Helper()
 	cmd.SilenceErrors = true
 	cmd.SilenceUsage = true
@@ -1457,9 +1462,5 @@ func checkRefineStopped(t *testing.T, cmd *cobra.Command, duringCommit bool) {
 	cmd.SetErr(&stderr)
 	err := cmd.Execute()
 	require.Equal(t, 1, renderCLIError(cmd, nil, err))
-	want := "Error: refine stopped"
-	if duringCommit {
-		want += "; changes remain staged on the current branch"
-	}
-	assert.Equal(t, want+"\n", stderr.String())
+	assert.Equal(t, "Error: refine stopped\n", stderr.String())
 }
