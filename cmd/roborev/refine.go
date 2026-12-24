@@ -1590,27 +1590,13 @@ func findFailedReviewForBranch(ctx context.Context, client daemon.Client, repoPa
 // Returns the first pending job found (oldest commit first), or nil if all jobs are complete.
 func findPendingJobForBranch(ctx context.Context, client daemon.Client, repoPath string, commits []string) (*storage.ReviewJob, error) {
 	for _, sha := range commits {
-		job, err := findPendingJobForCommit(ctx, client, repoPath, sha)
+		job, err := client.FindPendingJobForRef(ctx, repoPath, sha)
 		if err != nil {
 			return nil, err
 		}
 		if job != nil {
 			return job, nil
 		}
-	}
-	return nil, nil
-}
-
-// findPendingJobForCommit finds a queued or running review of one commit.
-// A default-branch review is stored as the range from the first parent.
-func findPendingJobForCommit(ctx context.Context, client daemon.Client, repoPath, sha string) (*storage.ReviewJob, error) {
-	job, err := client.FindPendingJobForRef(ctx, repoPath, sha)
-	if err != nil || job != nil {
-		return job, err
-	}
-	// A commit git can't read has no range to look up.
-	if parents, err := git.GetCommitParentsCtx(ctx, repoPath, sha); err == nil && len(parents) > 0 {
-		return client.FindPendingJobForRef(ctx, repoPath, parents[0]+".."+sha)
 	}
 	return nil, nil
 }

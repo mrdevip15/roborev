@@ -406,25 +406,3 @@ func TestRefineFindsBranchHookFailureBehindPass(t *testing.T) {
 	require.NotNil(t, review)
 	assert.Contains(t, review.Output, "missing cancellation check")
 }
-
-func TestRefinePendingDefaultBranchRange(t *testing.T) {
-	repo := createTestRepo(t, map[string]string{"f": "x"})
-	base := repo.HeadSHA()
-	head := repo.CommitFile("f", "y", "change")
-	db := testutil.OpenTestDB(t)
-	owner, err := db.GetOrCreateRepo(repo.Dir, "", "")
-	require.NoError(t, err)
-	job, err := db.EnqueueJob(storage.EnqueueOpts{RepoID: owner.ID, GitRef: base + ".." + head, JobType: storage.JobTypeRange, Source: storage.JobSourceCIBranch, Agent: "test"})
-	require.NoError(t, err)
-	_, err = db.ClaimJob("worker")
-	require.NoError(t, err)
-	server := daemon.NewServer(db, config.DefaultConfig(), "")
-	t.Cleanup(func() { _ = server.Close() })
-	daemonFromHandler(t, server.Handler())
-	client, err := daemon.NewHTTPClientFromRuntime(t.Context())
-	require.NoError(t, err)
-	pending, err := findPendingJobForBranch(t.Context(), client, repo.Dir, []string{head})
-	require.NoError(t, err)
-	require.NotNil(t, pending)
-	assert.Equal(t, job.ID, pending.ID)
-}
