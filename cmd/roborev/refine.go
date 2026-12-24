@@ -1407,7 +1407,7 @@ func runRefineAllBranches(
 		return job.Source == storage.JobSourceCIBranch
 	})
 	if skipped := total - len(jobs); skipped > 0 {
-		fmt.Printf("Excluded %d default-branch review(s) from branch selection. To fix them there, check out the default branch, "+
+		fmt.Printf("%d failed default-branch review(s) won't add a branch to this run. To fix any still open afterward, check out the default branch, "+
 			"pull, and run `roborev refine --since <commit>` with a commit before the reviewed ones.\n", skipped)
 	}
 	jobs, err = localRefineFailures(ctx, repoPath, jobs)

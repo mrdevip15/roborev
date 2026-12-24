@@ -48,7 +48,9 @@ flowchart TD
     Find --> A{Found?}
     A -->|No| Branch[Run whole-branch review]
     Branch --> C{Pass?}
-    C -->|Yes| Done([Done - all reviews pass])
+    C -->|Yes| Open{Another failed review open, not skipped?}
+    Open -->|No| Done([Done - branch review passed])
+    Open -->|Yes| Fix
     C -->|No| Fix
     A -->|Yes| Fix[AI agent addresses findings]
     Fix --> Changes{Changes made?}
@@ -79,7 +81,9 @@ flowchart TD
     applies
 1. If the new commit fails review, addresses those findings too
 1. Once all per-commit reviews pass, runs a **whole-branch review**
-1. If the branch review passes, exits successfully
+1. If the branch review passes, checks again for open failed reviews it hasn't
+    skipped and fixes any it finds; otherwise exits successfully and lists the
+    reviews it skipped
 1. If the branch review fails, addresses those findings and loops back
 
 If the agent makes no changes for a review, that review is skipped and refine

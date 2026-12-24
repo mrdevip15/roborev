@@ -379,7 +379,7 @@ func TestRefineAllBranchesIgnoresDefaultBranchCI(t *testing.T) {
 	output := captureStdout(t, func() {
 		require.NoError(t, runRefineAllBranches(cmd, refineOptions{allBranches: true, agentName: "test"}))
 	})
-	assert.Contains(t, output, "Excluded 1 default-branch review(s) from branch selection")
+	assert.Contains(t, output, "1 failed default-branch review(s) won't add a branch to this run")
 	assert.Contains(t, output, "roborev refine --since <commit>")
 	assert.Contains(t, output, "No branches with failed reviews found.")
 }
