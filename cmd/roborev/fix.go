@@ -527,12 +527,16 @@ func fixJobDirect(ctx context.Context, params fixJobParams, fixPrompt string) (*
 		return nil, fmt.Errorf("fix agent failed: %w", agentErr)
 	}
 
+	uncommittedResult := func(after map[string]string, otherCommit string) (*fixJobResult, error) {
+		unchanged, err := git.DirtyFilesUnchanged(ctx, params.RepoRoot, before, after)
+		if err != nil {
+			return nil, fmt.Errorf("snapshot after fix: %w", err)
+		}
+		return &fixJobResult{AgentOutput: agentOutput, NoChanges: unchanged, OtherCommit: otherCommit}, nil
+	}
 	snapshotAfter := func(report string) (map[string]string, *fixJobResult, error) {
 		sha, committed := detectNewCommit(ctx, params.RepoRoot, headBefore)
-		if committed && sha != switchHead {
-			if config.ReportsNoChanges(report) {
-				return nil, &fixJobResult{OtherCommit: sha, NoChanges: true, AgentOutput: agentOutput}, nil
-			}
+		if committed && sha != switchHead && !config.ReportsNoChanges(report) {
 			if params.Enqueue != nil {
 				params.Enqueue(sha)
 			}
@@ -542,10 +546,13 @@ func fixJobDirect(ctx context.Context, params fixJobParams, fixPrompt string) (*
 		if err != nil {
 			return nil, nil, fmt.Errorf("snapshot after fix: %w", err)
 		}
+		if committed && sha != switchHead {
+			result, err := uncommittedResult(after, sha)
+			return nil, result, err
+		}
 		// The primary's commit is already queued. Retry only the remaining edits.
 		if committed && len(agentChangedFiles(before, after)) > 0 {
-			headBefore = sha
-			sha = ""
+			headBefore, sha = sha, ""
 		}
 		if sha != "" {
 			return nil, &fixJobResult{CommitCreated: true, NewCommitSHA: sha, AgentOutput: agentOutput}, nil
@@ -556,16 +563,9 @@ func fixJobDirect(ctx context.Context, params fixJobParams, fixPrompt string) (*
 	if err != nil || result != nil {
 		return result, err
 	}
-	uncommittedResult := func() (*fixJobResult, error) {
-		unchanged, err := git.DirtyFilesUnchanged(ctx, params.RepoRoot, before, after)
-		if err != nil {
-			return nil, fmt.Errorf("snapshot after fix: %w", err)
-		}
-		return &fixJobResult{AgentOutput: agentOutput, NoChanges: unchanged}, nil
-	}
 	changed := agentChangedFiles(before, after)
 	if headBefore == "" || len(changed) == 0 {
-		return uncommittedResult()
+		return uncommittedResult(after, "")
 	}
 
 	fmt.Fprint(out, "\nNo commit was created. Re-running agent with commit instructions...\n\n")
@@ -614,7 +614,7 @@ func fixJobDirect(ctx context.Context, params fixJobParams, fixPrompt string) (*
 	if err != nil || result != nil {
 		return result, err
 	}
-	return uncommittedResult()
+	return uncommittedResult(after, "")
 }
 
 // resolveFixModel determines the model for a fix operation, skipping

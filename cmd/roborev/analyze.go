@@ -641,7 +641,6 @@ func runAnalyzeAndFix(cmd *cobra.Command, ep daemon.DaemonEndpoint, repoRoot str
 		return fmt.Errorf("resolve fix commit metadata: %w", err)
 	}
 
-	// Build the fix prompt
 	fixPrompt := buildFixPromptWithMetadata(analysisType, review.Output, metadata)
 
 	// Resolve fix agent (defaults to analysis agent)
@@ -662,7 +661,6 @@ func runAnalyzeAndFix(cmd *cobra.Command, ep daemon.DaemonEndpoint, repoRoot str
 	if err != nil {
 		return err
 	}
-	// Run the fix agent locally in agentic mode
 	report, err := runFixAgent(cmd, repoRoot, fixAgentName, fixModel, opts.reasoning, fixPrompt, opts.quiet)
 	if err != nil {
 		return fmt.Errorf("fix agent failed: %w", err)
@@ -687,13 +685,12 @@ func runAnalyzeAndFix(cmd *cobra.Command, ep daemon.DaemonEndpoint, repoRoot str
 				cmd.Printf("\nWarning: commit agent failed: %v\n", err)
 			}
 
-			// Check again if commit was created
 			headFinal, err := gitrepo.Resolve(ctx, repoRoot, "HEAD")
 			if err == nil && headFinal != headAfter {
 				headAfter = headFinal
 				commitCreated = true
 			}
-			if !commitCreated || config.ReportsNoChanges(report) {
+			if !commitCreated {
 				after, snapshotErr = git.SnapshotDirtyFiles(ctx, repoRoot)
 				if snapshotErr == nil && len(agentChangedFiles(before, after)) > 0 {
 					return fmt.Errorf("no fix commit was created; review the uncommitted changes (analysis job %d stays open)", jobID)
@@ -709,6 +706,7 @@ func runAnalyzeAndFix(cmd *cobra.Command, ep daemon.DaemonEndpoint, repoRoot str
 			cmd.Printf("Warning: could not save fix report: %v\n", err)
 		}
 		if !opts.quiet {
+			warnUncommittedFixChanges(ctx, repoRoot, "Warning: Changes were made but not committed. Please review and commit manually.", cmd.OutOrStderr())
 			printOtherCommit(cmd, result)
 			cmd.Printf("Analysis job %d left open\n", jobID)
 		}

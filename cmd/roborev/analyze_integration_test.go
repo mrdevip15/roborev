@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -235,7 +236,7 @@ func TestRunAnalyzeAndFix_Integration(t *testing.T) {
 			output, confirmation := captureStdoutStderr(t, func() {
 				err = runAnalyzeAndFix(cmd, mustParseEndpoint(t, ts.URL), repo.Dir, 99, analyze.GetType("refactor"), opts)
 			})
-			if outcome == "retry" || outcome == "retry other commit with edits" {
+			if outcome == "retry" {
 				require.ErrorContains(t, err, "no fix commit was created")
 				require.Equal(t, 2, calls)
 				assert.Zero(t, state.Closes())
@@ -248,15 +249,18 @@ func TestRunAnalyzeAndFix_Integration(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			if outcome == "retry other commit" {
+			if strings.HasPrefix(outcome, "retry other commit") {
 				require.Equal(t, 2, calls)
 			} else {
 				require.Equal(t, 1, calls)
 			}
-			if outcome == "other commit" || outcome == "retry other commit" {
+			if outcome == "other commit" || strings.HasPrefix(outcome, "retry other commit") {
 				assert.Zero(t, state.Closes())
 				assert.Zero(t, atomic.LoadInt32(&state.EnqueueCount))
 				assert.Contains(t, comment, "No edits.")
+				if outcome == "retry other commit with edits" {
+					assert.Contains(t, confirmation, "made but not committed")
+				}
 				assert.Contains(t, comment, "HEAD moved to "+repo.HeadSHA()[:7])
 				assert.Contains(t, confirmation, "the agent reported that it made no commit.")
 				return

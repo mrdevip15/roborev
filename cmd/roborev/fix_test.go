@@ -1051,7 +1051,12 @@ func TestFixReviewOutcome(t *testing.T) {
 			} else {
 				assert.Equal(1, calls)
 			}
-			assert.Contains(request.Comment, "No changes applied")
+			if tc.movement == "retry" {
+				assert.Contains(output.String(), "made but not committed")
+				assert.Contains(request.Comment, "No commit created")
+			} else {
+				assert.Contains(request.Comment, "No changes applied")
+			}
 			assert.NotContains(request.Comment, config.NoChangesMarker)
 			if !strings.Contains(tc.report, config.NoChangesMarker) {
 				assert.Contains(request.Comment, strings.TrimSpace(tc.report))

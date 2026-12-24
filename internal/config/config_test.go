@@ -4057,6 +4057,7 @@ func TestCutNoChangesMarker(t *testing.T) {
 		name, report, prose string
 	}{
 		{"fenced", "No edits.\n```text\nNO_CHANGES_MADE\n```", "No edits."},
+		{"list item", "No edits.\n- NO_CHANGES_MADE", "No edits."},
 		{"timestamp", "[07:53] NO_CHANGES_MADE", ""},
 		{"inline code", "No edits.\n `NO_CHANGES_MADE`. ", "No edits."},
 		{"bold", "**NO_CHANGES_MADE**", ""},

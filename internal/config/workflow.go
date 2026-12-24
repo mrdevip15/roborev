@@ -180,7 +180,7 @@ var fencedNoChanges = regexp.MustCompile("(?m)^[ \t]*```[^\n]*\n[ \t]*" + NoChan
 func CutNoChangesMarker(report string) (string, bool) {
 	report = fencedNoChanges.ReplaceAllString(strings.TrimSpace(report), NoChangesMarker)
 	start := strings.LastIndexByte(report, '\n') + 1
-	if strings.Trim(StripTimestampPrefix(report[start:]), " \t.`*_") == NoChangesMarker {
+	if strings.Trim(strings.TrimPrefix(strings.TrimSpace(StripTimestampPrefix(report[start:])), "- "), " \t.`*_") == NoChangesMarker {
 		return strings.TrimSpace(report[:start]), true
 	}
 	return report, false
