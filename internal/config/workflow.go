@@ -163,6 +163,14 @@ var severityAbove = map[string]string{
 // from "agent couldn't fix it."
 const SeverityThresholdMarker = "SEVERITY_THRESHOLD_MET"
 
+const NoChangesMarker = "NO_CHANGES_MADE"
+const NoChangesInstruction = "If you made no edits and no commit, end your report with " + NoChangesMarker + " on its own line unless instructed to output only the severity marker.\n"
+
+func ReportsNoChanges(report string) bool {
+	report = strings.TrimSpace(report)
+	return strings.TrimSpace(report[strings.LastIndexByte(report, '\n')+1:]) == NoChangesMarker || IsMarkerOnlyOutput(report)
+}
+
 // timestampPrefix matches a bracketed time or date-time at the start of a
 // line, after optional indentation and an optional list marker, e.g.
 // "[2026-10-08 07:53am] ", "- [2026-10-08T14:53:00Z] ", "[07:53] ".

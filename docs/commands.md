@@ -1043,6 +1043,11 @@ severity. A commit, a change to a tracked file (even one with uncommitted
 edits), or adding or removing an untracked file that Git doesn't ignore counts
 as a change. Edits to existing untracked files count, too.
 
+Switching to an existing branch without editing files doesn't count as a fix.
+If you commit other work while the agent runs and it reports no edits or
+commit with `NO_CHANGES_MADE`, roborev leaves the review open and names your
+commit in the comment. Without that marker, a new commit counts as a fix.
+
 With `--batch` or `--batch-size`, each batch closes or stays open as a whole. If
 the agent changes anything, roborev closes every review in that batch, including
 ones whose findings the agent skipped.
@@ -1922,6 +1927,8 @@ An empty file argument is an error. Use `.` to analyze the current directory.
 With `--fix`, the analysis job stays open if the agent makes no changes or
 leaves changes uncommitted without making any commit. If the agent commits only
 part of a fix, the job still closes, so check `git status` for the rest.
+As with `roborev fix`, switching branches or making your own commit while
+the agent reports `NO_CHANGES_MADE` leaves the job open.
 
 | Flag | Description |
 |------|-------------|

@@ -121,7 +121,7 @@ func TestWaitForAnalysisJob(t *testing.T) {
 
 func TestRunAnalyzeAndFix_Integration(t *testing.T) {
 	setupFastPolling(t)
-	for _, outcome := range []string{"no change", "quiet no change", "unborn no change", "restaged", "first commit", "retry", "snapshot error", "comparison error", "restored", "commit", "quiet commit"} {
+	for _, outcome := range []string{"other commit", "checkout", "no change", "quiet no change", "unborn no change", "restaged", "first commit", "retry", "snapshot error", "comparison error", "restored", "commit", "quiet commit"} {
 		t.Run(outcome, func(t *testing.T) {
 			unborn := outcome == "unborn no change" || outcome == "first commit"
 			committed := outcome == "first commit" || outcome == "commit" || outcome == "quiet commit"
@@ -137,6 +137,11 @@ func TestRunAnalyzeAndFix_Integration(t *testing.T) {
 			if !unborn {
 				before = repo.CommitFile("main.go", "package main\n", "initial")
 			}
+			if outcome == "checkout" {
+				repo.Run("branch", "existing")
+				repo.Run("commit", "--allow-empty", "-m", "next")
+			}
+			var comment string
 			if outcome == "restored" {
 				repo.WriteFile("main.go", "edited")
 			}
@@ -160,6 +165,12 @@ func TestRunAnalyzeAndFix_Integration(t *testing.T) {
 			bodies := make(chan string, 1)
 			handler := ts.Config.Handler
 			ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/comment" {
+					body, _ := io.ReadAll(r.Body)
+					comment = string(body)
+					w.WriteHeader(http.StatusCreated)
+					return
+				}
 				if r.URL.Path == daemon.TelemetryEventsPath {
 					body, _ := io.ReadAll(r.Body)
 					bodies <- string(body)
@@ -174,6 +185,15 @@ func TestRunAnalyzeAndFix_Integration(t *testing.T) {
 			name := "analyze-fix-commit-test"
 			agent.RegisterForTest(t, &agent.FakeAgent{NameStr: name, ReviewFn: func(_ context.Context, _, _, prompt string, _ io.Writer) (string, error) {
 				calls++
+				switch outcome {
+				case "other commit":
+					assert.Contains(t, prompt, "NO_CHANGES_MADE")
+					repo.Run("commit", "--allow-empty", "-m", "unrelated")
+					return "No edits.\nNO_CHANGES_MADE", nil
+				case "checkout":
+					repo.Run("checkout", "existing")
+					return "No edits.", nil
+				}
 				if outcome == "restaged" {
 					repo.Run("add", "main.go")
 				}
@@ -227,6 +247,14 @@ func TestRunAnalyzeAndFix_Integration(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.Equal(t, 1, calls)
+			if outcome == "checkout" || outcome == "other commit" {
+				assert.Zero(t, state.Closes())
+				assert.Zero(t, atomic.LoadInt32(&state.EnqueueCount))
+				assert.Contains(t, comment, "No edits.")
+				assert.Contains(t, comment, "HEAD moved to "+repo.HeadSHA()[:7])
+				assert.Contains(t, confirmation, "the fix did not make that commit.")
+				return
+			}
 			if outcome == "restored" {
 				assert.Contains(t, confirmation, "working tree is clean")
 				assert.NotContains(t, confirmation, "not committed")

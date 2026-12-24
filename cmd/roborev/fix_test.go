@@ -916,11 +916,18 @@ func TestProcessFixBatchPassesGlobalFixGuidelinesToAgent(t *testing.T) {
 func TestFixReviewOutcome(t *testing.T) {
 	patchFixDaemonRetryForTest(t, nil)
 	for _, tc := range []struct {
-		name, report, minSeverity        string
-		batch, guidelines, closed, close bool
-		enqueueStatus                    int
-		quiet, commentFails, hook        bool
+		name, report, minSeverity, movement string
+		batch, guidelines, closed, close    bool
+		enqueueStatus                       int
+		quiet, commentFails, hook           bool
 	}{
+		{name: "concurrent commit", movement: "commit", report: "Nothing to fix.\nNO_CHANGES_MADE\n"},
+		{name: "batch concurrent commit", batch: true, movement: "commit", report: config.NoChangesMarker},
+		{name: "existing edits committed", movement: "dirty", report: config.NoChangesMarker},
+		{name: "batch existing edits committed", batch: true, movement: "dirty", report: config.NoChangesMarker},
+		{name: "checkout", movement: "checkout", report: "No edits."},
+		{name: "batch checkout", batch: true, movement: "checkout", report: "No edits."},
+		{name: "concurrent commit below threshold", movement: "commit", report: config.SeverityThresholdMarker, minSeverity: "high", close: true},
 		{name: "enqueue rejected", enqueueStatus: http.StatusBadRequest},
 		{name: "enqueue rejected with hook", hook: true, enqueueStatus: http.StatusBadRequest},
 		{name: "batch enqueue rejected", batch: true, quiet: true, enqueueStatus: http.StatusBadRequest},
@@ -936,6 +943,14 @@ func TestFixReviewOutcome(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := t.TempDir()
 			repo := createTestRepo(t, map[string]string{"main.go": "package main\n"})
+			if tc.movement == "checkout" {
+				repo.Run("branch", "existing")
+				repo.Run("commit", "--allow-empty", "-m", "next")
+			}
+			if tc.movement == "dirty" {
+				repo.WriteFile("notes.txt", "notes")
+				repo.Run("add", "notes.txt")
+			}
 			failed := "F"
 			var operations []string
 			var commentBody []byte
@@ -950,7 +965,9 @@ func TestFixReviewOutcome(t *testing.T) {
 				}).
 				WithHandler("/api/enqueue", func(w http.ResponseWriter, _ *http.Request) {
 					operations = append(operations, "enqueue")
-					w.WriteHeader(tc.enqueueStatus)
+					if tc.enqueueStatus != 0 {
+						w.WriteHeader(tc.enqueueStatus)
+					}
 				}).
 				WithHandler("/api/comments", func(w http.ResponseWriter, _ *http.Request) {
 					writeJSON(w, map[string]any{"responses": []storage.Response{}})
@@ -976,7 +993,14 @@ func TestFixReviewOutcome(t *testing.T) {
 
 			fixAgent := &agent.FakeAgent{
 				NameStr: "test",
-				ReviewFn: func(_ context.Context, _, _, _ string, _ io.Writer) (string, error) {
+				ReviewFn: func(_ context.Context, _, _, prompt string, _ io.Writer) (string, error) {
+					switch tc.movement {
+					case "checkout":
+						repo.Run("checkout", "existing")
+					case "commit", "dirty":
+						assert.Contains(t, prompt, config.NoChangesMarker)
+						repo.Run("commit", "--allow-empty", "-m", "unrelated")
+					}
 					if tc.enqueueStatus != 0 {
 						repo.Run("commit", "--allow-empty", "-m", "fix")
 						if tc.hook {
@@ -1027,7 +1051,12 @@ func TestFixReviewOutcome(t *testing.T) {
 				return
 			}
 			assert.Contains(request.Comment, "No changes applied")
-			assert.Contains(request.Comment, tc.report)
+			assert.Contains(request.Comment, strings.TrimSpace(tc.report))
+			if tc.movement != "" {
+				message := "HEAD moved to " + gitrepo.ShortSHA(repo.HeadSHA()) + " during the run; the fix did not make that commit."
+				assert.Contains(request.Comment, message)
+				assert.Contains(output.String(), message)
+			}
 			assert.NotContains(request.Comment, "Fix applied")
 		})
 	}

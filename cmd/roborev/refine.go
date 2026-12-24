@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -1062,8 +1061,7 @@ retryImplementation:
 	}
 
 	// Save exclusions before the agent can create or move branches.
-	runner := git.UserConfigRunner()
-	exclusions, _, err := runner.Run(ctx, worktreePath, nil, "rev-parse", "--not", before.head, "--all")
+	refs, err := snapshotFixRefs(ctx, worktreePath, before.head)
 	if err != nil {
 		_ = wt.Close(ctx)
 		return refineFixResult{}, fmt.Errorf("snapshot worktree refs: %w", err)
@@ -1168,12 +1166,11 @@ retryImplementation:
 	// A clean checkout only counts if HEAD includes a new commit.
 	capture := !git.IsWorkingTreeClean(worktreePath)
 	if !capture {
-		commits, _, err := runner.Run(ctx, worktreePath, bytes.NewReader(exclusions), "rev-list", "-1", "HEAD", "--stdin")
+		capture, err = refs.hasNewCommit(ctx, worktreePath, "HEAD")
 		if err != nil {
 			_ = wt.Close(ctx)
 			return refineFixResult{}, fmt.Errorf("check for new worktree commits: %w", err)
 		}
-		capture = len(commits) > 0
 	}
 	var patch string
 	if capture {
