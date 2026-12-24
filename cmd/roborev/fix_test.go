@@ -4775,3 +4775,10 @@ func TestFixOpenSkipsNewlyClosedReview(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, calls.Load())
 }
+
+func TestFixCandidatesIncludeDefaultBranchReviews(t *testing.T) {
+	job := storage.ReviewJob{JobType: storage.JobTypeReview, Source: storage.JobSourceCIBranch, Verdict: new("F")}
+	assert.True(t, isFixCandidateJob(job))
+	job.Source = storage.JobSourceCI
+	assert.False(t, isFixCandidateJob(job))
+}
