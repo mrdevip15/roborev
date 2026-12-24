@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -1379,6 +1380,12 @@ func TestRefineInterruptedAgent(t *testing.T) {
 		}
 		return
 	}
+
+	// Background CI shards inherit ignored SIGINT. Enable it in this child
+	// so refine sees the same signal disposition as a foreground command.
+	interrupt := make(chan os.Signal, 1)
+	signal.Notify(interrupt, os.Interrupt)
+	defer signal.Stop(interrupt)
 
 	t.Setenv("ROBOREV_DATA_DIR", t.TempDir())
 	repo := newPlanTestRepo(t, map[string]string{"main.go": "package main\n"})
