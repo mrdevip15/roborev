@@ -231,6 +231,10 @@ func runBufferedCLI(ctx context.Context, spec bufferedCLISpec) bufferedCLIResult
 	var ctxErr error
 	if runErr != nil {
 		ctxErr = contextProcessError(ctx, tracker, runErr, nil)
+		// A descendant can keep the output pipes open after a successful exit.
+		if ctxErr == nil && errors.Is(runErr, exec.ErrWaitDelay) && cmd.ProcessState.Success() {
+			runErr = nil
+		}
 	}
 	return bufferedCLIResult{
 		Stdout: stdoutBuf.String(),
