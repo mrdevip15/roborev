@@ -299,6 +299,34 @@ func TestRefineWaitStopsAfterOutage(t *testing.T) {
 	assert.Zero(t, d.enqueues)
 }
 
+func TestRefineFixesFailureFoundAfterPassingBranchReview(t *testing.T) {
+	repo := newPlanTestRepo(t, map[string]string{"source.go": "package source\n"})
+	base := repo.HeadSHA()
+	initial := repo.CommitFile("next.go", "package source\n", "Add next source")
+	d := newRefineHistoryDaemon(t, initial)
+	d.allowBranchReview = true
+	d.reviews[7].Closed = true
+	d.onReview = func(r *storage.Review) {
+		if r.JobID == 8 {
+			// The older failure opens while the branch review runs.
+			r.VerdictBool = new(1)
+			d.reviews[7].Closed = false
+		}
+	}
+	calls := 0
+	err := runRefineHistoryTest(t, repo, base, 1, &agent.FakeAgent{
+		NameStr: "refine-failure-behind-branch-pass-test",
+		ReviewFn: func(_ context.Context, path, _, _ string, _ io.Writer) (string, error) {
+			calls++
+			require.NoError(t, os.WriteFile(filepath.Join(path, "next.go"), []byte("package source\n// fixed\n"), 0o600))
+			return "Fixed", nil
+		},
+	})
+	require.ErrorContains(t, err, "max iterations")
+	assert.Equal(t, 1, calls)
+	assert.True(t, d.reviews[7].Closed)
+}
+
 func TestRefineBranchWaitStopsAfterOutage(t *testing.T) {
 	repo := newPlanTestRepo(t, map[string]string{"source.go": "package source\n"})
 	base := repo.HeadSHA()

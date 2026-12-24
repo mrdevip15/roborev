@@ -579,15 +579,10 @@ func runRefine(ctx context.Context, runCtx RunContext, opts refineOptions) error
 						ctx, repoPath, pendingRef, mergeBase, headSHA,
 					) {
 						// An older failure can stay open behind a passing range.
-						currentFailedReview, err = findFailedReviewForBranch(ctx, client, repoPath, reviewCommits, skippedReviews)
-						if err != nil {
-							return fmt.Errorf("error finding reviews: %w", err)
-						}
+						currentFailedReview, err = failureBehindPass(ctx, client, repoPath, reviewCommits, skippedReviews, &stall)
 						if currentFailedReview == nil {
-							fmt.Println("\nAll reviews passed! Branch is ready.")
-							return nil
+							return err
 						}
-						stall.reset()
 						break
 					}
 					if currentFailedReview != nil && currentFailedReview.JobID == pendingReview.JobID {
@@ -736,15 +731,15 @@ func runRefine(ctx context.Context, runCtx RunContext, opts refineOptions) error
 				if err := observeStall(review); err != nil {
 					return err
 				}
-				verdict := review.Verdict()
-				if verdict == "P" {
-					fmt.Println("\nAll reviews passed! Branch is ready.")
-					return nil
+				if review.Verdict() == "P" {
+					currentFailedReview, err = failureBehindPass(ctx, client, repoPath, reviewCommits, skippedReviews, &stall)
+					if currentFailedReview == nil {
+						return err
+					}
+				} else {
+					fmt.Printf("\nBranch review failed. Addressing findings...\n")
+					currentFailedReview = review
 				}
-
-				// Branch review failed - address its findings
-				fmt.Printf("\nBranch review failed. Addressing findings...\n")
-				currentFailedReview = review
 			}
 		}
 
@@ -1584,6 +1579,25 @@ func findFailedReviewForBranch(ctx context.Context, client daemon.Client, repoPa
 		}
 	}
 	return nil, nil
+}
+
+// failureBehindPass runs after a passing range review, since an older failure
+// can still be open behind it. It reports the branch ready and returns nil when
+// there is none; otherwise it resets the stall tracker for the failure's chain.
+func failureBehindPass(
+	ctx context.Context, client daemon.Client, repoPath string,
+	commits []string, skip map[int64]bool, stall *refineStallTracker,
+) (*storage.Review, error) {
+	review, err := findFailedReviewForBranch(ctx, client, repoPath, commits, skip)
+	if err != nil {
+		return nil, fmt.Errorf("error finding reviews: %w", err)
+	}
+	if review == nil {
+		fmt.Println("\nAll reviews passed! Branch is ready.")
+		return nil, nil
+	}
+	stall.reset()
+	return review, nil
 }
 
 // findPendingJobForBranch finds a queued or running job for any of the given commits.
