@@ -4051,3 +4051,21 @@ type = "webhok"`), 0o600))
 	require.NotNil(t, cfg)
 	assert.Equal(t, "brnach", cfg.PostCommitReview)
 }
+
+func TestCutNoChangesMarker(t *testing.T) {
+	for _, tc := range []struct {
+		name, report, prose string
+	}{
+		{"timestamp", "[07:53] NO_CHANGES_MADE", ""},
+		{"inline code", "No edits.\n `NO_CHANGES_MADE`. ", "No edits."},
+		{"bold", "**NO_CHANGES_MADE**", ""},
+		{"italic", "_NO_CHANGES_MADE_", ""},
+		{"period", "NO_CHANGES_MADE.", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			prose, marked := CutNoChangesMarker(tc.report)
+			assert.True(t, marked)
+			assert.Equal(t, tc.prose, prose)
+		})
+	}
+}

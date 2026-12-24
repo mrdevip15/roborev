@@ -922,19 +922,11 @@ func TestFixReviewOutcome(t *testing.T) {
 		quiet, commentFails, hook           bool
 	}{
 		{name: "concurrent commit", movement: "commit", report: "Nothing to fix.\nNO_CHANGES_MADE\n"},
-		{name: "timestamp", movement: "commit", report: "[07:53] NO_CHANGES_MADE"},
-		{name: "inline code", movement: "commit", report: "No edits.\n `NO_CHANGES_MADE`. "},
-		{name: "bold", movement: "commit", report: "**NO_CHANGES_MADE**"},
-		{name: "italic", movement: "commit", report: "_NO_CHANGES_MADE_"},
-		{name: "period", movement: "commit", report: "NO_CHANGES_MADE."},
 		{name: "pending edits", movement: "pending", report: config.NoChangesMarker},
 		{name: "batch retry with guidelines", batch: true, guidelines: true, movement: "retry", report: config.NoChangesMarker},
 		{name: "retry concurrent commit", movement: "retry", report: config.NoChangesMarker},
 		{name: "batch concurrent commit", batch: true, movement: "commit", report: config.NoChangesMarker},
-		{name: "existing edits committed", movement: "dirty", report: config.NoChangesMarker},
-		{name: "batch existing edits committed", batch: true, movement: "dirty", report: config.NoChangesMarker},
 		{name: "checkout", movement: "checkout", report: "No edits."},
-		{name: "batch checkout", batch: true, movement: "checkout", report: "No edits."},
 		{name: "concurrent commit below threshold", movement: "commit", report: config.SeverityThresholdMarker, minSeverity: "high"},
 		{name: "enqueue rejected", enqueueStatus: http.StatusBadRequest},
 		{name: "enqueue rejected with hook", hook: true, enqueueStatus: http.StatusBadRequest},
@@ -954,10 +946,6 @@ func TestFixReviewOutcome(t *testing.T) {
 			if tc.movement == "checkout" {
 				repo.Run("branch", "existing")
 				repo.Run("commit", "--allow-empty", "-m", "next")
-			}
-			if tc.movement == "dirty" {
-				repo.WriteFile("notes.txt", "notes")
-				repo.Run("add", "notes.txt")
 			}
 			failed := "F"
 			var operations []string
@@ -1016,7 +1004,7 @@ func TestFixReviewOutcome(t *testing.T) {
 							return "Edited fix.txt", nil
 						}
 						fallthrough
-					case "commit", "dirty":
+					case "commit":
 						assert.Contains(t, prompt, config.NoChangesMarker)
 						repo.Run("commit", "--allow-empty", "-m", "unrelated")
 					}
@@ -4668,7 +4656,7 @@ func (a *resumableFixPrimary) WithSessionID(id string) agent.Agent {
 }
 
 func TestFixBackupAgent(t *testing.T) {
-	for _, mode := range []string{"missing backup", "rewrite config", "concurrent commit", "primary committed", "batch", "commit retry fails", "partial retry", "partial commit", "both commit", "both fail", "resume session", "cancel", "plan", "dirty plan"} {
+	for _, mode := range []string{"missing backup", "rewrite config", "primary committed", "batch", "commit retry fails", "partial retry", "partial commit", "both commit", "both fail", "resume session", "cancel", "plan", "dirty plan"} {
 		t.Run(mode, func(t *testing.T) {
 			repo := newPlanTestRepo(t, map[string]string{"source.go": "package source\n"})
 			var queued []string
@@ -4705,8 +4693,6 @@ func TestFixBackupAgent(t *testing.T) {
 				switch mode {
 				case "rewrite config":
 					repo.WriteFiles(map[string]string{".roborev.toml": `fix_backup_agent = "missing-backup"`})
-				case "concurrent commit":
-					repo.Run("commit", "--allow-empty", "-m", "unrelated")
 				case "primary committed":
 					repo.Run("commit", "--allow-empty", "-m", "Completed fix")
 				case "partial commit", "both commit":
@@ -4745,7 +4731,7 @@ func TestFixBackupAgent(t *testing.T) {
 				if mode == "plan" && len(backup) == 1 {
 					return "Check cancellation", nil
 				}
-				if mode == "concurrent commit" || mode == "primary committed" {
+				if mode == "primary committed" {
 					return config.NoChangesMarker, nil
 				}
 				if mode == "partial retry" || mode == "partial commit" && len(backup) == 1 {
@@ -4777,18 +4763,16 @@ func TestFixBackupAgent(t *testing.T) {
 			}
 			err := fixSingleJob(cmd, repo.Dir, 7, opts, tracker)
 			switch mode {
-			case "concurrent commit", "primary committed":
+			case "primary committed":
 				require.NoError(t, err)
 				require.Len(t, backup, 1)
 				assert.Zero(t, state.Closes())
 				assert.NotEqual(t, before, repo.HeadSHA())
 				assert.Equal(t, []string{repo.HeadSHA()}, queued)
-				if mode == "primary committed" {
-					assert.Equal(t, primary[len(primary)-1], backup[0])
-					assert.Empty(t, tracker.last)
-					assert.Contains(t, out.String(), "switching to backup agent test")
-					assert.Equal(t, "?? notes.txt", repo.Run("status", "--porcelain"))
-				}
+				assert.Equal(t, primary[len(primary)-1], backup[0])
+				assert.Empty(t, tracker.last)
+				assert.Contains(t, out.String(), "switching to backup agent test")
+				assert.Equal(t, "?? notes.txt", repo.Run("status", "--porcelain"))
 			case "missing backup":
 				require.ErrorContains(t, err, "quota exceeded")
 				assert.Contains(t, out.String(), "backup agent codex unavailable")

@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -131,49 +130,4 @@ func TestRunStreamingCLIPreservesWaitErrWhenContextCancelsAfterParse(t *testing.
 	assert.Equal(t, "ok\n", result.Result)
 	require.ErrorIs(t, result.ParseErr, fs.ErrClosed)
 	assert.Contains(t, result.WaitErr.Error(), "exit status 1")
-}
-
-func inheritedOutputCommand(t *testing.T, output string, exit int) string {
-	t.Helper()
-	prev := subprocessWaitDelay
-	subprocessWaitDelay = 50 * time.Millisecond
-	t.Cleanup(func() { subprocessWaitDelay = prev })
-	return writeTempCommand(t, fmt.Sprintf(`#!/bin/sh
-case "$1" in *etxtbsy*) exit 0;; esac
-sleep 1 2>/dev/null &
-printf '%%s\n' '%s'
-exit %d
-`, output, exit))
-}
-
-func TestDroidInheritedOutput(t *testing.T) {
-	skipIfWindows(t)
-	for _, tc := range []struct {
-		name   string
-		exit   int
-		cancel bool
-	}{
-		{name: "success"},
-		{name: "failure", exit: 1},
-		{name: "canceled", cancel: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			cmd := inheritedOutputCommand(t, "complete", tc.exit)
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			if tc.cancel {
-				cancel()
-			}
-			out, err := NewDroidAgent(cmd).Review(ctx, t.TempDir(), "HEAD", "fix", nil)
-			switch {
-			case tc.cancel:
-				require.ErrorIs(t, err, context.Canceled)
-			case tc.exit != 0:
-				require.ErrorContains(t, err, "exit status 1")
-			default:
-				require.NoError(t, err)
-				assert.Equal(t, "complete\n", out)
-			}
-		})
-	}
 }

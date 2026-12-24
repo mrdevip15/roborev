@@ -1123,7 +1123,14 @@ echo '--tools'
 
 func TestClaudeSchemaWithInheritedStdout(t *testing.T) {
 	// A wrapper exits successfully while its child still holds the output pipe.
-	command := inheritedOutputCommand(t, `{"type":"result","result":"{\"ok\":true}"}`, 0)
+	command := writeTempCommand(t, `#!/bin/sh
+case "$1" in *etxtbsy*) exit 0;; esac
+sleep 1 2>/dev/null &
+printf '%s\n' '{"type":"result","result":"{\"ok\":true}"}'
+`)
+	prev := subprocessWaitDelay
+	subprocessWaitDelay = 50 * time.Millisecond
+	t.Cleanup(func() { subprocessWaitDelay = prev })
 
 	agent := &ClaudeAgent{Command: command}
 	got, err := agent.runSchema(t.Context(), t.TempDir(), "prompt", nil, nil, nil)

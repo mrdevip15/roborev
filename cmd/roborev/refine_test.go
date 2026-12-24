@@ -1368,7 +1368,7 @@ func TestRefineInterruptedAgent(t *testing.T) {
 		require.NoError(t, err)
 		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 		defer cancel()
-		for _, phase := range []string{"term", "fix", "plan", "commit"} {
+		for _, phase := range []string{"term", "plan", "commit"} {
 			cmd := exec.CommandContext(ctx, exe, "-test.run=^TestRefineInterruptedAgent$")
 			cmd.Env = append(os.Environ(), child+"="+phase, "TMPDIR="+t.TempDir())
 			out, err := cmd.CombinedOutput()

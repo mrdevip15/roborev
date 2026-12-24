@@ -453,6 +453,11 @@ func TestExpandAndReadFiles(t *testing.T) {
 			wantKeys: []string{"sub/helper.go", "sub/helper_test.go"},
 		},
 		{
+			name:     "empty pattern",
+			patterns: []string{""},
+			wantErr:  true,
+		},
+		{
 			name:     "no match",
 			patterns: []string{"nonexistent.go"},
 			wantErr:  true,
@@ -1628,12 +1633,4 @@ func TestEnqueueAnalysisJobInvalidUTF8(t *testing.T) {
 	require.NoError(t, err)
 	_, err = enqueueAnalysisJob(t.Context(), ep, "/repo", "prompt", "", "refactor", nil, analyzeOptions{agentName: "test", branch: "caf\xe9"})
 	require.ErrorContains(t, err, "encode enqueue request")
-}
-
-func TestExpandAndReadFilesRejectsEmptyPattern(t *testing.T) {
-	root := writeTestFiles(t, map[string]string{"main.go": "package main\n"})
-	for _, patterns := range [][]string{{""}, {"main.go", ""}} {
-		_, err := expandAndReadFiles(t.Context(), root, root, patterns)
-		require.ErrorContains(t, err, `no files match pattern ""`)
-	}
 }
