@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -1367,9 +1368,9 @@ func TestRefineInterruptedAgent(t *testing.T) {
 		require.NoError(t, err)
 		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 		defer cancel()
-		for _, phase := range []string{"fix", "plan", "commit"} {
+		for _, phase := range []string{"term", "fix", "plan", "commit"} {
 			cmd := exec.CommandContext(ctx, exe, "-test.run=^TestRefineInterruptedAgent$")
-			cmd.Env = append(os.Environ(), child+"="+phase)
+			cmd.Env = append(os.Environ(), child+"="+phase, "TMPDIR="+t.TempDir())
 			out, err := cmd.CombinedOutput()
 			require.NoError(t, err, "%s", out)
 			assert.NotContains(t, string(out), "Planning error:")
@@ -1412,7 +1413,11 @@ func TestRefineInterruptedAgent(t *testing.T) {
 		}
 		self, err := os.FindProcess(os.Getpid())
 		require.NoError(t, err)
-		require.NoError(t, self.Signal(os.Interrupt))
+		sig := os.Interrupt
+		if os.Getenv(child) == "term" {
+			sig = syscall.SIGTERM
+		}
+		require.NoError(t, self.Signal(sig))
 		<-ctx.Done()
 		return "", ctx.Err()
 	}})

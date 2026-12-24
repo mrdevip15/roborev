@@ -137,7 +137,7 @@ Use --all-branches to discover and refine all branches with failed reviews.`,
 				return fmt.Errorf("--list cannot be used with --plan or --plan-only")
 			}
 			var signals []os.Signal
-			for _, sig := range []os.Signal{os.Interrupt, syscall.SIGHUP} {
+			for _, sig := range []os.Signal{os.Interrupt, syscall.SIGHUP, syscall.SIGTERM} {
 				if !signal.Ignored(sig) {
 					signals = append(signals, sig)
 				}
