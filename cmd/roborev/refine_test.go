@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -1422,19 +1423,14 @@ func TestRefineInterruptedAgent(t *testing.T) {
 		return "", ctx.Err()
 	}})
 	cmd := refineCmd()
-	args := []string{"--since", base, "--agent", name, "--quiet"}
+	args := []string{"--since", base, "--agent", name}
 	if duringCommit {
-		args = []string{"--all-branches", "--agent", name, "--quiet"}
+		args = []string{"--all-branches", "--agent", name}
 	} else if os.Getenv(child) == "plan" {
 		args = append(args, "--plan")
 	}
 	cmd.SetArgs(args)
-	err := cmd.Execute()
-	if duringCommit {
-		require.ErrorContains(t, err, "failed to commit changes")
-	} else {
-		require.ErrorIs(t, err, context.Canceled)
-	}
+	checkRefineStopped(t, cmd, duringCommit)
 	assert.Equal(t, 1, calls)
 	assert.Equal(t, 1, strings.Count(repo.Run("worktree", "list", "--porcelain"), "worktree "))
 	assert.Equal(t, head, repo.HeadSHA())
@@ -1444,4 +1440,19 @@ func TestRefineInterruptedAgent(t *testing.T) {
 	} else {
 		assert.Empty(t, repo.Run("status", "--porcelain"))
 	}
+}
+
+func checkRefineStopped(t *testing.T, cmd *cobra.Command, duringCommit bool) {
+	t.Helper()
+	cmd.SilenceErrors = true
+	cmd.SilenceUsage = true
+	var stderr strings.Builder
+	cmd.SetErr(&stderr)
+	err := cmd.Execute()
+	require.Equal(t, 1, renderCLIError(cmd, nil, err))
+	want := "Error: refine stopped"
+	if duringCommit {
+		want += "; changes remain staged on the current branch"
+	}
+	assert.Equal(t, want+"\n", stderr.String())
 }

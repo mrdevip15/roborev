@@ -61,6 +61,27 @@ type refineOptions struct {
 	skipTrivialRereview bool
 }
 
+func runRefineCommand(cmd *cobra.Command, opts refineOptions) error {
+	if opts.planOnly {
+		return runRefinePlanOnly(cmd, opts)
+	}
+	if opts.list {
+		return runRefineList(cmd, opts)
+	}
+	if opts.allBranches {
+		return runRefineAllBranches(cmd, opts)
+	}
+
+	cwd, err := os.Getwd()
+	if err != nil {
+		return fmt.Errorf("get working directory: %w", err)
+	}
+
+	return runRefine(cmd.Context(), RunContext{
+		WorkingDir: cwd,
+	}, opts)
+}
+
 func refineCmd() *cobra.Command {
 	var (
 		opts refineOptions
@@ -148,24 +169,13 @@ Use --all-branches to discover and refine all branches with failed reviews.`,
 				context.AfterFunc(ctx, stop)
 				cmd.SetContext(ctx)
 			}
-			if opts.planOnly {
-				return runRefinePlanOnly(cmd, opts)
+			err := runRefineCommand(cmd, opts)
+			if err != nil && cmd.Context().Err() == context.Canceled {
+				if _, ok := errors.AsType[*exitError](err); !ok {
+					return &exitError{code: 1, cause: errors.New("refine stopped"), noHelp: true}
+				}
 			}
-			if opts.list {
-				return runRefineList(cmd, opts)
-			}
-			if opts.allBranches {
-				return runRefineAllBranches(cmd, opts)
-			}
-
-			cwd, err := os.Getwd()
-			if err != nil {
-				return fmt.Errorf("get working directory: %w", err)
-			}
-
-			return runRefine(cmd.Context(), RunContext{
-				WorkingDir: cwd,
-			}, opts)
+			return err
 		},
 	}
 
@@ -1216,9 +1226,16 @@ retryImplementation:
 	commitMsg := fmt.Sprintf("Address review findings (job %d)\n\n%s", step.jobID, summarizeAgentOutput(output))
 	newCommit, err := commitWithHookRetry(ctx, step.repoPath, commitMsg, fixer, step.quiet, step.commit, step.failover)
 	if err != nil {
-		return refineFixResult{}, fmt.Errorf("failed to commit changes: %w", err)
+		return refineFixResult{}, refineCommitError(ctx, err)
 	}
 	return refineFixResult{newCommit: newCommit, output: output}, nil
+}
+
+func refineCommitError(ctx context.Context, err error) error {
+	if ctx.Err() == context.Canceled {
+		return &exitError{code: 1, cause: errors.New("refine stopped; changes remain staged on the current branch"), noHelp: true}
+	}
+	return fmt.Errorf("failed to commit changes: %w", err)
 }
 
 func refineMainRoot(ctx context.Context, root string) string {
