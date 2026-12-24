@@ -1043,12 +1043,8 @@ severity. A commit, a change to a tracked file (even one with uncommitted
 edits), or adding or removing an untracked file that Git doesn't ignore counts
 as a change. Edits to existing untracked files count, too.
 
-roborev doesn't count a commit as a fix if Git could reach it through HEAD, a
-ref, or a reflog when the agent started. roborev asks an agent that changes
-nothing to end its report with `NO_CHANGES_MADE`. If you make a commit while
-that agent runs, the review stays open, and its comment names the commit and
-says the agent reported making none. If the agent omits that line, roborev
-treats your commit as the fix and closes the review.
+If the agent reports that it made no changes, the review stays open even if HEAD
+moved during the run, such as when you committed other work.
 
 With `--batch` or `--batch-size`, each batch closes or stays open as a whole. If
 the agent changes anything, roborev closes every review in that batch, including
@@ -1927,8 +1923,6 @@ roborev analyze --list                             # List analysis types
 With `--fix`, the analysis job stays open if the agent makes no changes or
 leaves changes uncommitted without making any commit. If the agent commits only
 part of a fix, the job still closes, so check `git status` for the rest.
-Switching branches or committing other work while the agent runs is handled the
-same way as in [`roborev fix`](#fixing-reviews).
 
 | Flag | Description |
 |------|-------------|
