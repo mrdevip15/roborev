@@ -212,7 +212,20 @@ func TestRefineDiscoversReviewsAcrossClones(t *testing.T) {
 		return nil
 	})
 	assert.Contains(t, output, "Found 1 branch(es) with failed reviews: feature")
-	assert.ErrorContains(t, err, "refine failed on 1 branch(es): feature")
+	require.ErrorContains(t, err, "refine failed on 1 branch(es): feature")
+
+	branchless := fail(other.ID, head, "")
+	preview, listed := newTestCmd(t)
+	preview.SetContext(t.Context())
+	require.NoError(t, runRefineList(preview, refineOptions{branch: "feature"}))
+	assert.Contains(t, listed.String(), fmt.Sprintf("Job #%d\n", branchless))
+	repo.Run("checkout", "main")
+	for _, all := range []bool{false, true} {
+		cmd, out := newTestCmd(t)
+		cmd.SetContext(t.Context())
+		require.NoError(t, runRefineList(cmd, refineOptions{allBranches: all}))
+		assert.NotContains(t, out.String(), fmt.Sprintf("Job #%d\n", branchless))
+	}
 }
 
 func TestRefineKeepsOnlyLocalBranchlessCompactReviews(t *testing.T) {
