@@ -101,6 +101,7 @@ func TestRefineStallLoop(t *testing.T) {
 		{name: "final quiet-period hook range passes with distinct since base", hookMode: "quiet", rounds: 3, stop: true, recovery: "branch", recoveredReset: "pass", resetJob: 10, wantCalls: 3},
 		{name: "final first-failed-review hook range passes with distinct since base", hookMode: "firstfailed", rounds: 3, stop: true, recovery: "branch", recoveredReset: "pass", resetJob: 10, wantCalls: 3},
 		{name: "final quiet-period hook range stalls with distinct since base", hookMode: "quiet", severityOnly: true, rounds: 3, stop: true, recovery: "branch", wantCalls: 3, wantSignals: 1, wantError: "stalled"},
+		{name: "final full branch pass keeps older unresolved failure", hookMode: "branch", otherFailed: true, keepOtherFailed: true, rounds: 3, stop: true, recovery: "branch", recoveredReset: "pass", resetJob: 10, wantCalls: 3, wantError: "max iterations"},
 		{name: "final partial batch pass keeps older unresolved failure", hookMode: "batch", batchCheckpointAfterOther: true, otherFailed: true, keepOtherFailed: true, rounds: 3, stop: true, recovery: "branch", recoveredReset: "pass", resetJob: 10, wantCalls: 3, wantError: "max iterations"},
 		{name: "failed re-review resets", rounds: 4, reviewFailure: true, wantCalls: 4, wantError: "max iterations"},
 		{name: "provider retries do not count", rounds: 3, retry: true, wantCalls: 3, wantError: "max iterations"},

@@ -499,34 +499,7 @@ func runRefine(ctx context.Context, runCtx RunContext, opts refineOptions) error
 	var chainHead string
 	var stall refineStallTracker
 	observeStall := func(review *storage.Review) error {
-		if !stall.observeReview(ctx, repoPath, review) {
-			return nil
-		}
-		files := make([]string, 0, len(stall.previous))
-		for file := range stall.previous {
-			files = append(files, file)
-		}
-		sort.Strings(files)
-		var reasons []string
-		if stall.rounds == 3 {
-			reasons = append(reasons, "three consecutive fix rounds received failing findings in the same or fewer located files")
-		}
-		if stall.severityRounds == 3 {
-			reasons = append(reasons, "three consecutive fix rounds received no fewer High plus Medium findings")
-		}
-		advisory := "Refine advisory: " + strings.Join(reasons, "; ") + "."
-		if len(files) > 0 {
-			advisory += " Located files: " + strings.Join(files, ", ") + "."
-		}
-		advisory += " Change the plan, or split the change into smaller reviewable pieces."
-		fmt.Println(advisory)
-		if err := client.AddComment(ctx, review.JobID, "roborev-refine", advisory); err != nil {
-			fmt.Printf("Warning: failed to save refine advisory: %v\n", err)
-		}
-		if opts.stopOnStall {
-			return fmt.Errorf("refine stalled: review remains open")
-		}
-		return nil
+		return stall.advise(ctx, client, repoPath, review, opts.stopOnStall)
 	}
 	// Track reviews we've given up on this run to avoid re-selecting them
 	skippedReviews := make(map[int64]bool)
@@ -605,8 +578,17 @@ func runRefine(ctx context.Context, runCtx RunContext, opts refineOptions) error
 					if pendingReview.Verdict() == "P" && reviewRangeCoversRefineRange(
 						ctx, repoPath, pendingRef, mergeBase, headSHA,
 					) {
-						fmt.Println("\nAll reviews passed! Branch is ready.")
-						return nil
+						// An older failure can stay open behind a passing range.
+						currentFailedReview, err = findFailedReviewForBranch(ctx, client, repoPath, reviewCommits, skippedReviews)
+						if err != nil {
+							return fmt.Errorf("error finding reviews: %w", err)
+						}
+						if currentFailedReview == nil {
+							fmt.Println("\nAll reviews passed! Branch is ready.")
+							return nil
+						}
+						stall.reset()
+						break
 					}
 					if currentFailedReview != nil && currentFailedReview.JobID == pendingReview.JobID {
 						currentFailedReview = nil

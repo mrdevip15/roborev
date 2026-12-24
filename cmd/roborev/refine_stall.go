@@ -3,10 +3,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
+	"sort"
 	"strings"
 	"unicode"
 
+	"go.kenn.io/roborev/internal/daemon"
 	"go.kenn.io/roborev/internal/git"
 	"go.kenn.io/roborev/internal/storage"
 	"go.kenn.io/roborev/pkg/structuredreview"
@@ -92,6 +95,39 @@ func (s *refineStallTracker) observeReview(ctx context.Context, repoPath string,
 	severitySignal := s.observeSeverity(refineHighMediumCount(review))
 	s.reviewID = review.JobID
 	return signal || severitySignal
+}
+
+// advise records a re-review and, on a stall signal, prints and saves an
+// advisory. It returns an error when stopOnStall ends the run.
+func (s *refineStallTracker) advise(ctx context.Context, client daemon.Client, repoPath string, review *storage.Review, stopOnStall bool) error {
+	if !s.observeReview(ctx, repoPath, review) {
+		return nil
+	}
+	files := make([]string, 0, len(s.previous))
+	for file := range s.previous {
+		files = append(files, file)
+	}
+	sort.Strings(files)
+	var reasons []string
+	if s.rounds == 3 {
+		reasons = append(reasons, "three consecutive fix rounds received failing findings in the same or fewer located files")
+	}
+	if s.severityRounds == 3 {
+		reasons = append(reasons, "three consecutive fix rounds received no fewer High plus Medium findings")
+	}
+	advisory := "Refine advisory: " + strings.Join(reasons, "; ") + "."
+	if len(files) > 0 {
+		advisory += " Located files: " + strings.Join(files, ", ") + "."
+	}
+	advisory += " Change the plan, or split the change into smaller reviewable pieces."
+	fmt.Println(advisory)
+	if err := client.AddComment(ctx, review.JobID, "roborev-refine", advisory); err != nil {
+		fmt.Printf("Warning: failed to save refine advisory: %v\n", err)
+	}
+	if stopOnStall {
+		return fmt.Errorf("refine stalled: review remains open")
+	}
+	return nil
 }
 
 // refineFindingPath recognizes one anchored location, only when its exact path
