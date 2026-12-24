@@ -553,7 +553,7 @@ func fixJobDirect(ctx context.Context, params fixJobParams, fixPrompt string) (*
 					return "", err
 				}
 				result, err = params.runAgent(ctx, backup, objective, prompt, out)
-				if switchHead != "" && (err != nil || !config.ReportsNoChanges(result)) {
+				if switchHead != "" {
 					params.Enqueue(switchHead)
 				}
 			}

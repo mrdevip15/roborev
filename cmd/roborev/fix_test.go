@@ -4745,11 +4745,8 @@ func TestFixBackupAgent(t *testing.T) {
 				if mode == "plan" && len(backup) == 1 {
 					return "Check cancellation", nil
 				}
-				if mode == "concurrent commit" {
+				if mode == "concurrent commit" || mode == "primary committed" {
 					return config.NoChangesMarker, nil
-				}
-				if mode == "primary committed" {
-					return "already fixed", nil
 				}
 				if mode == "partial retry" || mode == "partial commit" && len(backup) == 1 {
 					repo.WriteFiles(map[string]string{"pending": "backup edit"})
@@ -4780,11 +4777,18 @@ func TestFixBackupAgent(t *testing.T) {
 			}
 			err := fixSingleJob(cmd, repo.Dir, 7, opts, tracker)
 			switch mode {
-			case "concurrent commit":
+			case "concurrent commit", "primary committed":
 				require.NoError(t, err)
 				require.Len(t, backup, 1)
 				assert.Zero(t, state.Closes())
-				assert.Empty(t, queued)
+				assert.NotEqual(t, before, repo.HeadSHA())
+				assert.Equal(t, []string{repo.HeadSHA()}, queued)
+				if mode == "primary committed" {
+					assert.Equal(t, primary[len(primary)-1], backup[0])
+					assert.Empty(t, tracker.last)
+					assert.Contains(t, out.String(), "switching to backup agent test")
+					assert.Equal(t, "?? notes.txt", repo.Run("status", "--porcelain"))
+				}
 			case "missing backup":
 				require.ErrorContains(t, err, "quota exceeded")
 				assert.Contains(t, out.String(), "backup agent codex unavailable")
@@ -4808,10 +4812,6 @@ func TestFixBackupAgent(t *testing.T) {
 				assert.Contains(t, out.String(), "switching to backup agent test")
 				if mode == "rewrite config" {
 					assert.Empty(t, b.model)
-				}
-				if mode == "primary committed" {
-					require.Len(t, backup, 1)
-					assert.Equal(t, "?? notes.txt", repo.Run("status", "--porcelain"))
 				}
 				if mode == "partial retry" {
 					assert.Equal(t, []string{partial}, queued)
