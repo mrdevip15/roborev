@@ -1917,6 +1917,8 @@ roborev analyze security ./...                     # Security-focused analysis
 roborev analyze --list                             # List analysis types
 ```
 
+An empty file argument is an error. Use `.` to analyze the current directory.
+
 With `--fix`, the analysis job stays open if the agent makes no changes or
 leaves changes uncommitted without making any commit. If the agent commits only
 part of a fix, the job still closes, so check `git status` for the rest.
