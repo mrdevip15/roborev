@@ -922,6 +922,7 @@ func TestFixReviewOutcome(t *testing.T) {
 		quiet, commentFails, hook           bool
 	}{
 		{name: "concurrent commit", movement: "commit", report: "Nothing to fix.\nNO_CHANGES_MADE\n"},
+		{name: "concurrent edits", movement: "edits", report: config.NoChangesMarker},
 		{name: "pending edits", movement: "pending", report: config.NoChangesMarker},
 		{name: "batch retry with guidelines", batch: true, guidelines: true, movement: "retry", report: config.NoChangesMarker},
 		{name: "retry concurrent commit", movement: "retry", report: config.NoChangesMarker},
@@ -993,6 +994,8 @@ func TestFixReviewOutcome(t *testing.T) {
 				ReviewFn: func(_ context.Context, _, _, prompt string, _ io.Writer) (string, error) {
 					calls++
 					switch tc.movement {
+					case "edits":
+						repo.WriteFile("notes.txt", "mine")
 					case "pending":
 						repo.WriteFile("fix.txt", "pending")
 						repo.Run("commit", "--allow-empty", "-m", "unrelated")
@@ -1057,15 +1060,12 @@ func TestFixReviewOutcome(t *testing.T) {
 				}
 				return
 			}
-			if tc.movement == "retry" || tc.movement == "pending" {
+			if tc.movement == "retry" {
 				assert.Contains(request.Comment, "No commit created")
 				assert.Contains(output.String(), "Changes were made but not committed")
-				if tc.movement == "pending" {
-					assert.Equal(1, calls)
-				} else {
-					assert.Contains(request.Comment, "Edited fix.txt")
-				}
+				assert.Contains(request.Comment, "Edited fix.txt")
 			} else {
+				assert.Equal(1, calls)
 				assert.Contains(request.Comment, "No changes applied")
 			}
 			assert.NotContains(request.Comment, config.NoChangesMarker)
@@ -1074,7 +1074,7 @@ func TestFixReviewOutcome(t *testing.T) {
 			} else if prose, _, ok := strings.Cut(tc.report, "\n"); ok {
 				assert.Contains(request.Comment, prose)
 			}
-			if tc.movement == "checkout" {
+			if tc.movement == "checkout" || tc.movement == "edits" {
 				assert.NotContains(request.Comment, "HEAD moved")
 				assert.NotContains(output.String(), "HEAD moved")
 			} else if tc.movement != "" {
@@ -4766,7 +4766,7 @@ func TestFixBackupAgent(t *testing.T) {
 			case "primary committed":
 				require.NoError(t, err)
 				require.Len(t, backup, 1)
-				assert.Zero(t, state.Closes())
+				assert.EqualValues(t, 1, state.Closes())
 				assert.NotEqual(t, before, repo.HeadSHA())
 				assert.Equal(t, []string{repo.HeadSHA()}, queued)
 				assert.Equal(t, primary[len(primary)-1], backup[0])

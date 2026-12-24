@@ -564,7 +564,7 @@ func fixJobDirect(ctx context.Context, params fixJobParams, fixPrompt string) (*
 		if err != nil {
 			return nil, "", err
 		}
-		if sha != "" && config.ReportsNoChanges(report) {
+		if sha != "" && sha != switchHead && config.ReportsNoChanges(report) {
 			otherCommit = sha
 			refs.head = sha
 			sha = ""
@@ -594,6 +594,11 @@ func fixJobDirect(ctx context.Context, params fixJobParams, fixPrompt string) (*
 		return &fixJobResult{CommitCreated: true, NewCommitSHA: sha, AgentOutput: agentOutput}, nil
 	}
 
+	if config.ReportsNoChanges(agentOutput) {
+		// Concurrent edits aren't the agent's to commit.
+		return &fixJobResult{AgentOutput: agentOutput, NoChanges: true, OtherCommit: otherCommit}, nil
+	}
+
 	uncommittedResult := func() (*fixJobResult, error) {
 		unchanged, err := git.DirtyFilesUnchanged(ctx, params.RepoRoot, before, after)
 		if err != nil {
@@ -602,7 +607,7 @@ func fixJobDirect(ctx context.Context, params fixJobParams, fixPrompt string) (*
 		return &fixJobResult{AgentOutput: agentOutput, NoChanges: unchanged, OtherCommit: otherCommit}, nil
 	}
 	changed := agentChangedFiles(before, after)
-	if otherCommit != "" || refs.head == "" || len(changed) == 0 {
+	if refs.head == "" || len(changed) == 0 {
 		return uncommittedResult()
 	}
 

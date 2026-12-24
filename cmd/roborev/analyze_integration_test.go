@@ -122,7 +122,7 @@ func TestWaitForAnalysisJob(t *testing.T) {
 
 func TestRunAnalyzeAndFix_Integration(t *testing.T) {
 	setupFastPolling(t)
-	for _, outcome := range []string{"other commit", "failed retry other commit", "checkout", "no change", "quiet no change", "unborn no change", "restaged", "first commit", "retry", "snapshot error", "comparison error", "restored", "commit", "quiet commit"} {
+	for _, outcome := range []string{"concurrent edits", "other commit", "failed retry other commit", "checkout", "no change", "quiet no change", "unborn no change", "restaged", "first commit", "retry", "snapshot error", "comparison error", "restored", "commit", "quiet commit"} {
 		t.Run(outcome, func(t *testing.T) {
 			unborn := outcome == "unborn no change" || outcome == "first commit"
 			committed := outcome == "first commit" || outcome == "commit" || outcome == "quiet commit"
@@ -187,6 +187,9 @@ func TestRunAnalyzeAndFix_Integration(t *testing.T) {
 			agent.RegisterForTest(t, &agent.FakeAgent{NameStr: name, ReviewFn: func(_ context.Context, _, _, prompt string, _ io.Writer) (string, error) {
 				calls++
 				switch outcome {
+				case "concurrent edits":
+					repo.WriteFile("notes.txt", "mine")
+					return "NO_CHANGES_MADE", nil
 				case "failed retry other commit":
 					if calls == 1 {
 						repo.WriteFile("main.go", "package main\n// fixed\n")
@@ -253,6 +256,13 @@ func TestRunAnalyzeAndFix_Integration(t *testing.T) {
 				require.ErrorContains(t, err, "snapshot after fix:")
 				assert.ErrorContains(t, err, "analysis job 99 stays open")
 				assert.Zero(t, state.Closes())
+				return
+			}
+			if outcome == "concurrent edits" {
+				require.ErrorContains(t, err, "review the uncommitted changes")
+				assert.Equal(t, 1, calls)
+				assert.Zero(t, state.Closes())
+				assert.Zero(t, atomic.LoadInt32(&state.EnqueueCount))
 				return
 			}
 			if outcome == "failed retry other commit" {

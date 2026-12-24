@@ -697,7 +697,7 @@ func runAnalyzeAndFix(cmd *cobra.Command, ep daemon.DaemonEndpoint, repoRoot str
 	if headAfter == "" {
 		after, snapshotErr = git.SnapshotDirtyFiles(ctx, repoRoot)
 		changed := agentChangedFiles(before, after)
-		if snapshotErr == nil && len(changed) > 0 && otherCommit == "" {
+		if snapshotErr == nil && len(changed) > 0 && !config.ReportsNoChanges(report) {
 			if !opts.quiet {
 				cmd.Println("\nNo commit was created. Re-running agent with commit instructions...")
 				cmd.Println()
