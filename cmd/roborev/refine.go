@@ -7,10 +7,12 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -133,6 +135,17 @@ Use --all-branches to discover and refine all branches with failed reviews.`,
 
 			if opts.list && (opts.plan || opts.planOnly) {
 				return fmt.Errorf("--list cannot be used with --plan or --plan-only")
+			}
+			var signals []os.Signal
+			for _, sig := range []os.Signal{os.Interrupt, syscall.SIGHUP} {
+				if !signal.Ignored(sig) {
+					signals = append(signals, sig)
+				}
+			}
+			if len(signals) > 0 {
+				ctx, stop := signal.NotifyContext(cmd.Context(), signals...)
+				defer stop()
+				cmd.SetContext(ctx)
 			}
 			if opts.planOnly {
 				return runRefinePlanOnly(cmd, opts)
@@ -1039,6 +1052,8 @@ func readRefineRepoState(ctx context.Context, repoPath string) (refineRepoState,
 // fixInWorktree runs the agent in a temporary worktree and commits its changes
 // to the user's checkout.
 func fixInWorktree(ctx context.Context, step refineFixStep) (refineFixResult, error) {
+	// Git must still be able to remove the worktree after an interrupt.
+	cleanupCtx := context.WithoutCancel(ctx)
 	before, fixer := step.before, step.agent
 retryImplementation:
 	// Create temp worktree to isolate agent from user's working tree
@@ -1052,24 +1067,24 @@ retryImplementation:
 
 	submodulesBeforeAgent, err := snapshotRefineSubmodules(ctx, worktreePath)
 	if err != nil {
-		_ = wt.Close(ctx)
+		_ = wt.Close(cleanupCtx)
 		return refineFixResult{}, fmt.Errorf("snapshot submodule state: %w", err)
 	}
 	if dirtySubmodules := dirtyRefineSubmodules(submodulesBeforeAgent); len(dirtySubmodules) > 0 {
-		_ = wt.Close(ctx)
+		_ = wt.Close(cleanupCtx)
 		return refineFixResult{}, dirtyRefineSubmodulesError(dirtySubmodules)
 	}
 
 	// Save exclusions before the agent can create or move branches.
 	refs, err := snapshotFixRefs(ctx, worktreePath, before.head)
 	if err != nil {
-		_ = wt.Close(ctx)
+		_ = wt.Close(cleanupCtx)
 		return refineFixResult{}, fmt.Errorf("snapshot worktree refs: %w", err)
 	}
 
 	prepared, prepareErr := step.builder.Prepare(step.prompt, prompt.SnapshotTarget{RepoPath: worktreePath, ConfigRepoPath: step.repoPath})
 	if prepareErr != nil {
-		_ = wt.Close(ctx)
+		_ = wt.Close(cleanupCtx)
 		return refineFixResult{}, prepareErr
 	}
 
@@ -1111,19 +1126,24 @@ retryImplementation:
 		fmt.Printf("Agent completed %s\n", timer.elapsed())
 	}
 
+	if err := ctx.Err(); err != nil {
+		_ = wt.Close(cleanupCtx)
+		return refineFixResult{}, err
+	}
+
 	// Safety checks on main repo (before applying any changes)
 	if before.clean && !git.IsWorkingTreeClean(step.repoPath) {
-		_ = wt.Close(ctx)
+		_ = wt.Close(cleanupCtx)
 		return refineFixResult{}, fmt.Errorf("working tree changed during refine - aborting to prevent data loss")
 	}
 	headAfterAgent, resolveErr := gitrepo.Resolve(ctx, step.repoPath, "HEAD")
 	if resolveErr != nil {
-		_ = wt.Close(ctx)
+		_ = wt.Close(cleanupCtx)
 		return refineFixResult{}, fmt.Errorf("cannot determine HEAD after agent run: %w", resolveErr)
 	}
 	branchAfterAgent := gitrepo.CurrentBranch(ctx, step.repoPath)
 	if headAfterAgent != before.head || branchAfterAgent != before.branch {
-		_ = wt.Close(ctx)
+		_ = wt.Close(cleanupCtx)
 		return refineFixResult{}, fmt.Errorf("HEAD changed during refine (was %s on %s, now %s on %s) - aborting to prevent applying patch to wrong commit",
 			gitrepo.ShortSHA(before.head), before.branch, gitrepo.ShortSHA(headAfterAgent), branchAfterAgent)
 	}
@@ -1132,16 +1152,16 @@ retryImplementation:
 		ctx, step.repoPath, before.submodules,
 	)
 	if err != nil {
-		_ = wt.Close(ctx)
+		_ = wt.Close(cleanupCtx)
 		return refineFixResult{}, fmt.Errorf("check submodule changes: %w", err)
 	}
 	if len(changedMainSubmodules) > 0 {
-		_ = wt.Close(ctx)
+		_ = wt.Close(cleanupCtx)
 		return refineFixResult{}, refineSubmoduleChangesError(changedMainSubmodules)
 	}
 
 	if agentErr != nil {
-		_ = wt.Close(ctx)
+		_ = wt.Close(cleanupCtx)
 		failed := fixer.Name()
 		if backup := step.failover(); backup != nil {
 			reportAgentSwitch(os.Stdout, failed, agentErr, backup.Name())
@@ -1155,11 +1175,11 @@ retryImplementation:
 		ctx, worktreePath, submodulesBeforeAgent,
 	)
 	if err != nil {
-		_ = wt.Close(ctx)
+		_ = wt.Close(cleanupCtx)
 		return refineFixResult{}, fmt.Errorf("check submodule changes: %w", err)
 	}
 	if len(changedSubmodules) > 0 {
-		_ = wt.Close(ctx)
+		_ = wt.Close(cleanupCtx)
 		return refineFixResult{}, refineSubmoduleChangesError(changedSubmodules)
 	}
 
@@ -1168,7 +1188,7 @@ retryImplementation:
 	if !capture {
 		capture, err = refs.hasNewCommit(ctx, worktreePath, "HEAD")
 		if err != nil {
-			_ = wt.Close(ctx)
+			_ = wt.Close(cleanupCtx)
 			return refineFixResult{}, fmt.Errorf("check for new worktree commits: %w", err)
 		}
 	}
@@ -1176,7 +1196,7 @@ retryImplementation:
 	if capture {
 		patch, err = wt.CapturePatch(ctx)
 	}
-	_ = wt.Close(ctx)
+	_ = wt.Close(cleanupCtx)
 	if err != nil {
 		return refineFixResult{}, fmt.Errorf("capture worktree patch: %w", err)
 	}

@@ -1356,3 +1356,46 @@ func TestRefineInvalidUTF8WorktreeRoot(t *testing.T) {
 		assert.ErrorContains(t, cmd.Execute(), "invalid UTF-8", args)
 	}
 }
+
+func TestRefineInterruptedAgent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Unix interrupt delivery")
+	}
+	const child = "ROBOREV_TEST_REFINE_INTERRUPT"
+	if os.Getenv(child) == "" {
+		exe, err := os.Executable()
+		require.NoError(t, err)
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, exe, "-test.run=^TestRefineInterruptedAgent$")
+		cmd.Env = append(os.Environ(), child+"=1")
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "%s", out)
+		return
+	}
+
+	t.Setenv("ROBOREV_DATA_DIR", t.TempDir())
+	repo := newPlanTestRepo(t, map[string]string{"main.go": "package main\n"})
+	base := repo.HeadSHA()
+	head := repo.CommitFile("next.go", "package main\n", "Add source")
+	t.Chdir(repo.Dir)
+	newRefineHistoryDaemon(t, head)
+	calls := 0
+	const name = "interrupt-refine-test"
+	agent.RegisterForTest(t, &agent.FakeAgent{NameStr: name, ReviewFn: func(ctx context.Context, dir, _, _ string, _ io.Writer) (string, error) {
+		calls++
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "main.go"), []byte("unfinished"), 0o600))
+		self, err := os.FindProcess(os.Getpid())
+		require.NoError(t, err)
+		require.NoError(t, self.Signal(os.Interrupt))
+		<-ctx.Done()
+		return "", ctx.Err()
+	}})
+	cmd := refineCmd()
+	cmd.SetArgs([]string{"--since", base, "--agent", name, "--quiet"})
+	require.ErrorIs(t, cmd.Execute(), context.Canceled)
+	assert.Equal(t, 1, calls)
+	assert.Equal(t, 1, strings.Count(repo.Run("worktree", "list", "--porcelain"), "worktree "))
+	assert.Equal(t, head, repo.HeadSHA())
+	assert.Empty(t, repo.Run("status", "--porcelain"))
+}

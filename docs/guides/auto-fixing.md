@@ -318,6 +318,9 @@ task or analysis jobs, which have free-form output without severity labels.
 - **Use `--since`**: To refine specific commits on any branch, including main
 - **Submodule access**: Private submodules must be reachable non-interactively
 
+Press Ctrl-C during a fix to stop the agent and remove its temporary worktree.
+Refine discards that attempt's edits and keeps commits from earlier iterations.
+
 Refine's temporary worktree initializes submodules with your normal Git
 configuration, so credential helpers, `url.insteadOf` rewrites, and proxy
 settings from your global and system config apply. Terminal prompts and
