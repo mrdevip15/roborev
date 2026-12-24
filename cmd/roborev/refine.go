@@ -548,11 +548,6 @@ func runRefine(ctx context.Context, runCtx RunContext, opts refineOptions) error
 			return nil
 		}
 
-		reviewCommits := commits
-		if len(skippedFixes) > 0 {
-			reviewCommits = slices.DeleteFunc(slices.Clone(commits), func(sha string) bool { return skippedFixes[sha] })
-		}
-
 		// Recover and observe the pending fix before selecting any other
 		// failed commit, including when a previous review is still in memory.
 		if stall.pendingFixSHA != "" {
@@ -607,7 +602,7 @@ func runRefine(ctx context.Context, runCtx RunContext, opts refineOptions) error
 						ctx, repoPath, pendingRef, mergeBase, headSHA,
 					) {
 						// An older failure can stay open behind a passing range.
-						currentFailedReview, err = failureBehindPass(ctx, client, repoPath, commits, skippedReviews, &stall)
+						currentFailedReview, err = failureBehindPass(ctx, client, repoPath, commits, skippedReviews, skippedFixes, &stall)
 						if currentFailedReview == nil {
 							return err
 						}
@@ -629,7 +624,7 @@ func runRefine(ctx context.Context, runCtx RunContext, opts refineOptions) error
 		// Only search for a new failed review if we don't have one to work on
 		// (either first iteration, or previous fix passed).
 		if currentFailedReview == nil {
-			currentFailedReview, err = findFailedReviewForBranch(ctx, client, repoPath, reviewCommits, skippedReviews)
+			currentFailedReview, err = findFailedReviewForBranch(ctx, client, repoPath, commits, skippedReviews, skippedFixes)
 			if err != nil {
 				return fmt.Errorf("error finding reviews: %w", err)
 			}
@@ -637,7 +632,7 @@ func runRefine(ctx context.Context, runCtx RunContext, opts refineOptions) error
 
 		if currentFailedReview == nil {
 			// Check for pending jobs before triggering a branch review
-			pendingJob, err := findPendingJobForBranch(ctx, client, repoPath, reviewCommits)
+			pendingJob, err := findPendingJobForBranch(ctx, repoPath, commits, skippedFixes)
 			if err != nil {
 				return fmt.Errorf("error checking pending jobs: %w", err)
 			}
@@ -760,7 +755,7 @@ func runRefine(ctx context.Context, runCtx RunContext, opts refineOptions) error
 					return err
 				}
 				if review.Verdict() == "P" {
-					currentFailedReview, err = failureBehindPass(ctx, client, repoPath, commits, skippedReviews, &stall)
+					currentFailedReview, err = failureBehindPass(ctx, client, repoPath, commits, skippedReviews, skippedFixes, &stall)
 					if currentFailedReview == nil {
 						return err
 					}
@@ -1270,11 +1265,8 @@ func defaultReviewCount(jobs []storage.ReviewJob) int {
 	return count
 }
 
-func filterRefineList(ctx context.Context, cmd *cobra.Command, worktreeRoot string, failed []storage.ReviewJob, detached, allBranches bool) ([]storage.ReviewJob, error) {
+func filterRefineList(ctx context.Context, cmd *cobra.Command, worktreeRoot string, failed []storage.ReviewJob, detached bool) ([]storage.ReviewJob, error) {
 	before := defaultReviewCount(failed)
-	if allBranches {
-		failed = skipDefaultBranchReviews(cmd, failed)
-	}
 	if detached {
 		matcher, err := git.NewHeadAncestryMatcherCtx(ctx, worktreeRoot, "HEAD")
 		if err != nil {
@@ -1292,7 +1284,7 @@ func filterRefineList(ctx context.Context, cmd *cobra.Command, worktreeRoot stri
 	}
 
 	skipped := before - defaultReviewCount(failed)
-	if skipped > 0 && !allBranches {
+	if skipped > 0 {
 		cmd.Printf(skippedDefaultReviews, skipped)
 	}
 	if len(failed) == 0 {
@@ -1333,7 +1325,7 @@ func runRefineList(
 	if err != nil {
 		return err
 	}
-	failed, err = filterRefineList(ctx, cmd, worktreeRoot, failed, branch == "" && !opts.allBranches, opts.allBranches)
+	failed, err = filterRefineList(ctx, cmd, worktreeRoot, failed, branch == "" && !opts.allBranches)
 	if err != nil || len(failed) == 0 {
 		return err
 	}
@@ -1602,7 +1594,7 @@ func resolveAllowUnsafeAgents(flag bool, flagChanged bool, cfg *config.Config) b
 // Iterates oldest to newest so earlier commits are fixed before later ones.
 // Passing reviews are closed automatically.
 // Reviews whose job IDs are in the skip set are ignored (used for reviews we've given up on this run).
-func findFailedReviewForBranch(ctx context.Context, client daemon.Client, repoPath string, commits []string, skip map[int64]bool) (*storage.Review, error) {
+func findFailedReviewForBranch(ctx context.Context, client daemon.Client, repoPath string, commits []string, skip map[int64]bool, skippedFixes map[string]bool) (*storage.Review, error) {
 	jobs, err := queryOpenJobMetadata(ctx, refineMainRoot(ctx, repoPath), "", generated.ListJobsQuery{SharedHistory: new(true), IncludeFindings: new(generated.ListJobsQueryIncludeFindingsTrue)})
 	if err != nil {
 		return nil, err
@@ -1615,7 +1607,10 @@ func findFailedReviewForBranch(ctx context.Context, client daemon.Client, repoPa
 		if !job.IsReadableReview() || !isCodeReviewSource(job) || job.IncompletePanel() || job.Verdict == nil {
 			continue
 		}
-		end, _ := refinePlanReviewEndpoint(job.GitRef)
+		end, ok := refineReviewEndpoint(job, skippedFixes)
+		if !ok {
+			continue
+		}
 		byCommit[end] = append(byCommit[end], job)
 	}
 	for id := range closed {
@@ -1657,9 +1652,23 @@ func reportRefineResult(skipped map[int64]bool) {
 // A passing review of the fix can hide another failure on the same commit.
 func failureBehindPass(
 	ctx context.Context, client daemon.Client, repoPath string,
-	commits []string, skip map[int64]bool, stall *refineStallTracker,
+	commits []string, skip map[int64]bool, skippedFixes map[string]bool, stall *refineStallTracker,
 ) (*storage.Review, error) {
-	review, err := findFailedReviewForBranch(ctx, client, repoPath, commits, skip)
+	// Check completed jobs last so a review finishing during discovery is included.
+	for {
+		pending, err := findPendingJobForBranch(ctx, repoPath, commits, skippedFixes)
+		if err != nil {
+			return nil, fmt.Errorf("error checking pending jobs: %w", err)
+		}
+		if pending == nil {
+			break
+		}
+		fmt.Printf("Waiting for in-progress review (job %d)...\n", pending.ID)
+		if _, err := client.WaitForReview(ctx, pending.ID); err != nil {
+			return nil, err
+		}
+	}
+	review, err := findFailedReviewForBranch(ctx, client, repoPath, commits, skip, skippedFixes)
 	if err != nil {
 		return nil, fmt.Errorf("error finding reviews: %w", err)
 	}
@@ -1671,15 +1680,31 @@ func failureBehindPass(
 	return review, nil
 }
 
-// findPendingJobForBranch finds a queued or running job for any of the given commits.
-// Returns the first pending job found (oldest commit first), or nil if all jobs are complete.
-func findPendingJobForBranch(ctx context.Context, client daemon.Client, repoPath string, commits []string) (*storage.ReviewJob, error) {
-	for _, sha := range commits {
-		job, err := client.FindPendingJobForRef(ctx, repoPath, sha)
+func refineReviewEndpoint(job storage.ReviewJob, skippedFixes map[string]bool) (string, bool) {
+	end, ok := refinePlanReviewEndpoint(job.GitRef)
+	return end, ok && !(job.Source == storage.JobSourcePostCommit && skippedFixes[end])
+}
+
+// findPendingJobForBranch returns the oldest commit's pending review, including ranges.
+func findPendingJobForBranch(ctx context.Context, repoPath string, commits []string, skippedFixes map[string]bool) (*storage.ReviewJob, error) {
+	root := refineMainRoot(ctx, repoPath)
+	byCommit := make(map[string]*storage.ReviewJob)
+	for _, status := range []string{"queued", "running"} {
+		jobs, err := queryOpenJobMetadata(ctx, root, "", generated.ListJobsQuery{SharedHistory: new(true), Status: &status})
 		if err != nil {
 			return nil, err
 		}
-		if job != nil {
+		for _, job := range jobs {
+			if string(job.Status) != status || !isCodeReviewSource(job) || !job.IsReadableReview() {
+				continue
+			}
+			if end, ok := refineReviewEndpoint(job, skippedFixes); ok {
+				byCommit[end] = &job
+			}
+		}
+	}
+	for _, sha := range commits {
+		if job := byCommit[sha]; job != nil {
 			return job, nil
 		}
 	}

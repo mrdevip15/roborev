@@ -4845,7 +4845,7 @@ func TestFixExplicitBranchRequiresDefaultCommitInCheckout(t *testing.T) {
 	head := repo.CommitFile("f", "y", "change")
 	repo.Run("checkout", "-b", "topic", base)
 	job := storage.ReviewJob{ID: 1, Branch: "main", RepoPath: repo.Dir, Source: storage.JobSourceCIBranch, GitRef: base + ".." + head, JobType: storage.JobTypeRange, Verdict: new("F")}
-	jobs := &fixJobsAPI{pages: [][]storage.ReviewJob{{job}, {job}}}
+	jobs := &fixJobsAPI{pages: [][]storage.ReviewJob{{job}, {job}, {job}}}
 	newMockDaemonBuilder(t).WithHandler("/api/jobs", jobs.handle).Build()
 	ids, skipped, err := discoverOpenJobIDs(t.Context(), currentRepoRoots{worktreeRoot: repo.Dir, mainRepoRoot: repo.Dir}, "main", false, true, false, nil)
 	require.NoError(t, err)
@@ -4855,6 +4855,11 @@ func TestFixExplicitBranchRequiresDefaultCommitInCheckout(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out, "Skipped 1 review(s) of default-branch commits that your branch doesn't contain.")
 	assert.NotContains(t, out, "No open jobs found.")
+	out, err = runWithOutput(t, repo.Dir, func(cmd *cobra.Command) error {
+		return runFixList(cmd, "", true, false, false, true)
+	})
+	require.NoError(t, err)
+	assert.Contains(t, out, "Skipped 1 review(s)")
 }
 
 func TestFixBatchContinuesAfterMissingReview(t *testing.T) {

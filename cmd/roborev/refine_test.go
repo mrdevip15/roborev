@@ -381,7 +381,7 @@ func TestFindFailedReviewForBranch(t *testing.T) {
 				}
 				writeJobs(w, jobs)
 			}).Build()
-			found, err := findFailedReviewForBranch(t.Context(), client, t.TempDir(), tt.commits, tt.skip)
+			found, err := findFailedReviewForBranch(t.Context(), client, t.TempDir(), tt.commits, tt.skip, nil)
 
 			if len(tt.wantErrs) > 0 {
 				require.Error(t, err)
@@ -461,7 +461,15 @@ func TestFindPendingJobForBranch(t *testing.T) {
 			client := newMockDaemonClient()
 			tt.setup(client)
 
-			pending, err := findPendingJobForBranch(t.Context(), client, "/repo", tt.commits)
+			newMockDaemonBuilder(t).WithHandler("/api/jobs", func(w http.ResponseWriter, r *http.Request) {
+				var jobs []storage.ReviewJob
+				for _, job := range client.jobs {
+					job.JobType = storage.JobTypeReview
+					jobs = append(jobs, *job)
+				}
+				writeJobs(w, jobs)
+			}).Build()
+			pending, err := findPendingJobForBranch(t.Context(), t.TempDir(), tt.commits, nil)
 			require.NoError(t, err, "findPendingJobForBranch failed: %v")
 
 			if tt.wantJobID == 0 {

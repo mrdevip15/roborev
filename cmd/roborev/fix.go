@@ -1116,9 +1116,11 @@ func queryOpenJobMetadata(
 ) ([]storage.ReviewJob, error) {
 	// Discovery only needs metadata. Prompts can add megabytes to the response.
 	query.OmitStats = new(generated.ListJobsQueryOmitStatsTrue)
-	query.Status = new("done")
+	if query.Status == nil {
+		query.Status = new("done")
+		query.Closed = new(generated.ListJobsQueryClosedFalse)
+	}
 	query.Repo = []string{repoRoot}
-	query.Closed = new(generated.ListJobsQueryClosedFalse)
 	query.Limit = new(int64(0))
 	query.OmitPrompt = new(generated.ListJobsQueryOmitPromptTrue)
 	if branch != "" {
@@ -1239,9 +1241,7 @@ func runFixList(
 	if err != nil {
 		return err
 	}
-	if !quiet || skipped == 0 {
-		printFixDiscovery(ctx, cmd, roots, len(jobIDs), skipped)
-	}
+	printFixDiscovery(ctx, cmd, roots, len(jobIDs), skipped)
 	if len(jobIDs) == 0 {
 		return nil
 	}

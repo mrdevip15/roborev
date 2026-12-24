@@ -92,7 +92,12 @@ func runTrivialReviewCase(t *testing.T, enabled, requested bool) {
 				if !original.Closed {
 					jobs = []storage.ReviewJob{*original.Job}
 				}
-				if requested && branchEnqueues > 0 && !extra.Closed {
+				if enabled && branchEnqueues > 0 && !extra.Closed {
+					extra.Job.Source = storage.JobSourcePostCommit
+					if requested {
+						extra.Job.Source = "cli"
+						extra.Job.ReviewType = "security"
+					}
 					extra.Job.GitRef = fixSHA()
 					jobs = append(jobs, *extra.Job)
 				}
@@ -180,6 +185,7 @@ func runTrivialReviewCase(t *testing.T, enabled, requested bool) {
 	a.Contains(closed, int64(7))
 	a.Contains(stdout, "All reviews passed!")
 	if enabled {
+		a.NotContains(closed, int64(10))
 		a.Zero(fixLookups, "refine must not wait on the fix commit's review")
 		a.Contains(strings.Join(comments, "\n"), refineSkipNote)
 		a.Contains(stdout, refineSkipNote)
