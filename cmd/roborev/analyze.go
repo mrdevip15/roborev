@@ -703,7 +703,7 @@ func runAnalyzeAndFix(cmd *cobra.Command, ep daemon.DaemonEndpoint, repoRoot str
 	}
 	if result.OtherCommit != "" {
 		result.AgentOutput = report
-		response := buildFixOutcomeResponse(result, "roborev analyze --fix", "")
+		response := buildFixOutcomeResponse(result, "`roborev analyze --fix`", "")
 		if err := addJobResponse(ctx, ep.BaseURL(), jobID, "roborev-fix", response); err != nil {
 			cmd.Printf("Warning: could not save fix report: %v\n", err)
 		}

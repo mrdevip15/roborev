@@ -1500,7 +1500,7 @@ func runRefineAllBranches(
 				return err
 			}
 			if waitAbandoned(ctx, err) {
-				// An interrupted plan can leave edits that a checkout would carry along.
+				// Stay on this branch, since a checkout could carry uncommitted changes along.
 				if !git.IsWorkingTreeClean(repoPath) {
 					return err
 				}

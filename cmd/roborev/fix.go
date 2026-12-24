@@ -445,7 +445,7 @@ type fixRefs struct {
 	exclusions []byte
 }
 
-// Save reachability before the agent can move or create branches.
+// snapshotFixRefs records which commits exist before the agent runs.
 func snapshotFixRefs(ctx context.Context, root, head string) (fixRefs, error) {
 	args := []string{"rev-parse", "--not"}
 	if head != "" {
@@ -500,7 +500,7 @@ func combinedFixReports(initial, retry string) string {
 }
 
 func otherCommitMessage(sha string) string {
-	return fmt.Sprintf("HEAD moved to %s while the fix agent ran, but the agent didn't make that commit.", gitrepo.ShortSHA(sha))
+	return fmt.Sprintf("HEAD moved to %s while the fix agent ran, but the agent reported that it made no commit.", gitrepo.ShortSHA(sha))
 }
 
 func agentChangedFiles(before, after map[string]string) []string {

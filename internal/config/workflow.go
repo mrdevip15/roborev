@@ -173,7 +173,8 @@ func ReportsNoChanges(report string) bool {
 	return marked || IsMarkerOnlyOutput(report)
 }
 
-// CutNoChangesMarker returns the report prose and whether it ended with the no-change marker.
+// CutNoChangesMarker removes a final NoChangesMarker line from report and
+// returns whether it found one.
 func CutNoChangesMarker(report string) (string, bool) {
 	report = strings.TrimSpace(report)
 	start := strings.LastIndexByte(report, '\n') + 1
