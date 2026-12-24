@@ -509,6 +509,7 @@ func TestRefineRequeuedAndIncompleteReviews(t *testing.T) {
 		})
 	}
 }
+
 func TestRefineWaitsForClassifierBeforeReportingPass(t *testing.T) {
 	job := storage.ReviewJob{ID: 11, GitRef: "middle", JobType: storage.JobTypeClassify, Status: storage.JobStatusRunning}
 	newMockDaemonBuilder(t).WithHandler("/api/jobs", func(w http.ResponseWriter, r *http.Request) {

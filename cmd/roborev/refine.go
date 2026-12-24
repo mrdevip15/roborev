@@ -1687,7 +1687,7 @@ func failureBehindPass(
 
 func refineReviewEndpoint(job storage.ReviewJob, skippedFixes map[string]bool) (string, bool) {
 	end, ok := refinePlanReviewEndpoint(job.GitRef)
-	return end, ok && !(job.Source == storage.JobSourcePostCommit && skippedFixes[end])
+	return end, ok && (job.Source != storage.JobSourcePostCommit || !skippedFixes[end])
 }
 
 // findPendingJobForBranch returns the oldest commit's pending review, including ranges.
