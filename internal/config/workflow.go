@@ -163,8 +163,10 @@ var severityAbove = map[string]string{
 // from "agent couldn't fix it."
 const SeverityThresholdMarker = "SEVERITY_THRESHOLD_MET"
 
-const NoChangesMarker = "NO_CHANGES_MADE"
-const NoChangesInstruction = "If you edited no files and made no commit, end your report with a line containing only " + NoChangesMarker + ". If other instructions tell you to output only a severity marker, output that marker alone.\n"
+const (
+	NoChangesMarker      = "NO_CHANGES_MADE"
+	NoChangesInstruction = "If you edited no files and made no commit, end your report with a line containing only " + NoChangesMarker + ". If other instructions tell you to output only a severity marker, output that marker alone.\n"
+)
 
 func ReportsNoChanges(report string) bool {
 	_, marked := CutNoChangesMarker(report)
