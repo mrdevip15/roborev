@@ -1053,7 +1053,7 @@ func TestFixReviewOutcome(t *testing.T) {
 			assert.Contains(request.Comment, "No changes applied")
 			assert.Contains(request.Comment, strings.TrimSpace(tc.report))
 			if tc.movement != "" {
-				message := "HEAD moved to " + gitrepo.ShortSHA(repo.HeadSHA()) + " during the run; the fix did not make that commit."
+				message := "HEAD moved to " + gitrepo.ShortSHA(repo.HeadSHA()) + " while the fix agent ran, but the agent didn't make that commit."
 				assert.Contains(request.Comment, message)
 				assert.Contains(output.String(), message)
 			}

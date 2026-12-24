@@ -252,7 +252,7 @@ func TestRunAnalyzeAndFix_Integration(t *testing.T) {
 				assert.Zero(t, atomic.LoadInt32(&state.EnqueueCount))
 				assert.Contains(t, comment, "No edits.")
 				assert.Contains(t, comment, "HEAD moved to "+repo.HeadSHA()[:7])
-				assert.Contains(t, confirmation, "the fix did not make that commit.")
+				assert.Contains(t, confirmation, "the agent didn't make that commit.")
 				return
 			}
 			if outcome == "restored" {

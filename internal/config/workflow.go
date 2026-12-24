@@ -164,7 +164,7 @@ var severityAbove = map[string]string{
 const SeverityThresholdMarker = "SEVERITY_THRESHOLD_MET"
 
 const NoChangesMarker = "NO_CHANGES_MADE"
-const NoChangesInstruction = "If you made no edits and no commit, end your report with " + NoChangesMarker + " on its own line unless instructed to output only the severity marker.\n"
+const NoChangesInstruction = "If you edited no files and made no commit, end your report with a line containing only " + NoChangesMarker + ". If other instructions tell you to output only a severity marker, output that marker alone.\n"
 
 func ReportsNoChanges(report string) bool {
 	report = strings.TrimSpace(report)

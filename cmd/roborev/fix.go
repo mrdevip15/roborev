@@ -485,7 +485,7 @@ func (refs fixRefs) detectNewCommit(ctx context.Context, root string) (string, e
 }
 
 func otherCommitMessage(sha string) string {
-	return fmt.Sprintf("HEAD moved to %s during the run; the fix did not make that commit.", gitrepo.ShortSHA(sha))
+	return fmt.Sprintf("HEAD moved to %s while the fix agent ran, but the agent didn't make that commit.", gitrepo.ShortSHA(sha))
 }
 
 func agentChangedFiles(before, after map[string]string) []string {

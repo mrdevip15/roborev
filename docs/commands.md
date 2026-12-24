@@ -1043,10 +1043,12 @@ severity. A commit, a change to a tracked file (even one with uncommitted
 edits), or adding or removing an untracked file that Git doesn't ignore counts
 as a change. Edits to existing untracked files count, too.
 
-Switching to an existing branch without editing files doesn't count as a fix.
-If you commit other work while the agent runs and it reports no edits or
-commit with `NO_CHANGES_MADE`, roborev leaves the review open and names your
-commit in the comment. Without that marker, a new commit counts as a fix.
+You can switch to an existing branch or commit other work while the agent runs.
+Switching branches doesn't count as a change. roborev asks an agent that changes
+nothing to end its report with `NO_CHANGES_MADE`. If you made a commit during
+that run, the review stays open and its comment says the agent didn't make the
+commit. If the agent omits that line, roborev treats your commit as the fix and
+closes the review.
 
 With `--batch` or `--batch-size`, each batch closes or stays open as a whole. If
 the agent changes anything, roborev closes every review in that batch, including
@@ -1922,13 +1924,14 @@ roborev analyze security ./...                     # Security-focused analysis
 roborev analyze --list                             # List analysis types
 ```
 
-An empty file argument is an error. Use `.` to analyze the current directory.
+An empty file argument, such as an unset shell variable in quotes, is an error.
+Use `.` to analyze the current directory.
 
 With `--fix`, the analysis job stays open if the agent makes no changes or
 leaves changes uncommitted without making any commit. If the agent commits only
 part of a fix, the job still closes, so check `git status` for the rest.
-As with `roborev fix`, switching branches or making your own commit while
-the agent reports `NO_CHANGES_MADE` leaves the job open.
+Switching branches or committing other work while the agent runs is handled the
+same way as in [`roborev fix`](#fixing-reviews).
 
 | Flag | Description |
 |------|-------------|
