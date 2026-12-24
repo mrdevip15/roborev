@@ -1406,7 +1406,7 @@ func runRefineAllBranches(
 	// sort by recency rather than alphabetically.
 	branchNewest := make(map[string]time.Time)
 	for _, j := range jobs {
-		if j.Branch == "" {
+		if j.Branch == "" || j.Source == storage.JobSourceCIBranch {
 			continue
 		}
 		var ts time.Time
@@ -1563,8 +1563,7 @@ func findFailedReviewForBranch(ctx context.Context, client daemon.Client, repoPa
 	}
 	byCommit := make(map[string][]storage.ReviewJob)
 	for _, job := range slices.Backward(jobs) {
-		if !job.IsReadableReview() || job.IsGoalReviewJob() || (job.IsCIReview() && job.Source != storage.JobSourceCIBranch) ||
-			job.PanelRole == storage.PanelRoleMember || job.IncompletePanel() || job.Verdict == nil {
+		if !job.IsReadableReview() || !isCodeReviewSource(job) || job.IncompletePanel() || job.Verdict == nil {
 			continue
 		}
 		end, _ := refinePlanReviewEndpoint(job.GitRef)

@@ -361,3 +361,20 @@ func TestRefineListDetachedHistory(t *testing.T) {
 	assert.Contains(t, out.String(), "Job #1")
 	assert.NotContains(t, out.String(), "Job #3")
 }
+
+func TestRefineAllBranchesIgnoresDefaultBranchCI(t *testing.T) {
+	repo := newPlanTestRepo(t, map[string]string{"f": "x"})
+	repo.Run("branch", "-M", "main")
+	base := repo.HeadSHA()
+	head := repo.CommitFile("f", "y", "change")
+	chdir(t, repo.Dir)
+	newMockDaemonBuilder(t).WithHandler("/api/jobs", func(w http.ResponseWriter, r *http.Request) {
+		writeJobs(w, []storage.ReviewJob{{ID: 1, Branch: "main", GitRef: base + ".." + head, Source: storage.JobSourceCIBranch, JobType: storage.JobTypeRange, Status: storage.JobStatusDone, Verdict: new("F")}})
+	}).Build()
+	cmd := &cobra.Command{}
+	cmd.SetContext(t.Context())
+	output := captureStdout(t, func() {
+		require.NoError(t, runRefineAllBranches(cmd, refineOptions{allBranches: true, agentName: "test"}))
+	})
+	assert.Contains(t, output, "No branches with failed reviews found.")
+}

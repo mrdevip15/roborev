@@ -4520,12 +4520,13 @@ func TestDropOtherCloneJobsMatchingPath(t *testing.T) {
 	defer md.Close()
 	roots := currentRepoRoots{mainRepoRoot: repo.Dir, worktreeRoot: repo.Dir}
 	missing := strings.Repeat("a", 40)
-	jobs, err := dropOtherCloneJobsMissingHere(t.Context(), roots, []storage.ReviewJob{
-		{ID: 1, RepoPath: repo.Dir, GitRef: missing, SourceMachineID: &remote},
+	jobs, skipped, err := dropOtherCloneJobsMissingHere(t.Context(), roots, []storage.ReviewJob{
+		{ID: 1, RepoPath: repo.Dir, GitRef: missing, SourceMachineID: &remote, Source: storage.JobSourceCIBranch},
 		{ID: 2, RepoPath: repo.Dir, GitRef: missing, SourceMachineID: &local},
 		{ID: 3, RepoPath: repo.Dir, GitRef: missing},
 	})
 	require.NoError(t, err)
+	assert.Equal(t, 1, skipped)
 	require.Len(t, jobs, 2)
 	assert.Equal(t, int64(2), jobs[0].ID)
 	assert.Equal(t, int64(3), jobs[1].ID)
@@ -4832,9 +4833,28 @@ func TestFixDefaultBranchReviewRequiresLocalCommit(t *testing.T) {
 		{ID: 1, RepoPath: repo.Dir, Source: storage.JobSourceCIBranch, GitRef: base + ".." + head, JobType: storage.JobTypeRange, Verdict: new("F")},
 	}}}
 	newMockDaemonBuilder(t).WithHandler("/api/jobs", jobs.handle).Build()
-	ids, err := discoverOpenJobIDs(t.Context(), currentRepoRoots{worktreeRoot: repo.Dir, mainRepoRoot: repo.Dir}, "", true, false, false, nil)
+	ids, skipped, err := discoverOpenJobIDs(t.Context(), currentRepoRoots{worktreeRoot: repo.Dir, mainRepoRoot: repo.Dir}, "", true, false, false, nil)
 	require.NoError(t, err)
 	assert.Equal(t, []int64{1}, ids)
+	assert.Equal(t, 1, skipped)
+}
+
+func TestFixExplicitBranchUsesNamedHistory(t *testing.T) {
+	repo := createTestRepo(t, map[string]string{"f": "x"})
+	base := repo.HeadSHA()
+	repo.Run("branch", "-M", "main")
+	head := repo.CommitFile("f", "y", "change")
+	repo.Run("checkout", "-b", "topic", base)
+	job := storage.ReviewJob{ID: 1, Branch: "main", RepoPath: repo.Dir, Source: storage.JobSourceCIBranch, GitRef: base + ".." + head, JobType: storage.JobTypeRange, Verdict: new("F")}
+	jobs := &fixJobsAPI{pages: [][]storage.ReviewJob{{job}, {job}}}
+	newMockDaemonBuilder(t).WithHandler("/api/jobs", jobs.handle).Build()
+	ids, _, err := discoverOpenJobIDs(t.Context(), currentRepoRoots{worktreeRoot: repo.Dir, mainRepoRoot: repo.Dir}, "main", false, true, false, nil)
+	require.NoError(t, err)
+	assert.Equal(t, []int64{1}, ids)
+	out, err := runFixOpenIn(t, repo.Dir, "", true, false, false, fixOptions{})
+	require.NoError(t, err)
+	assert.Contains(t, out, "Skipped 1 default-branch review(s) outside the selected history.")
+	assert.NotContains(t, out, "No open jobs found.")
 }
 
 func TestFixBatchContinuesAfterMissingReview(t *testing.T) {
