@@ -447,12 +447,12 @@ type fixRefs struct {
 
 // snapshotFixRefs records which commits exist before the agent runs.
 func snapshotFixRefs(ctx context.Context, root, head string) (fixRefs, error) {
-	args := []string{"rev-parse", "--not"}
+	args := []string{"rev-list", "--no-walk", "--no-commit-header", "--format=^%H", "--all", "--reflog"}
 	if head != "" {
 		args = append(args, head)
 	}
 	runner := git.UserConfigRunner()
-	exclusions, _, err := runner.Run(ctx, root, nil, append(args, "--all")...)
+	exclusions, _, err := runner.Run(ctx, root, nil, args...)
 	return fixRefs{head: head, exclusions: exclusions}, err
 }
 

@@ -1849,6 +1849,20 @@ func TestRunFixOpenRecoversFromDaemonRestartOnRequery(t *testing.T) {
 	assert.Contains(t, out, "Found 1 new open job(s)")
 }
 
+func TestFixJobDirectReflogCheckout(t *testing.T) {
+	repo := createTestRepo(t, map[string]string{"main.go": "package main\n"})
+	repo.Run("checkout", "--detach")
+	old := repo.CommitFile("old.txt", "old", "detached work")
+	repo.Run("checkout", "-")
+	ag := &agent.FakeAgent{NameStr: "test", ReviewFn: func(context.Context, string, string, string, io.Writer) (string, error) {
+		repo.Run("checkout", "--detach", old)
+		return "done", nil
+	}}
+	result, err := fixJobDirect(t.Context(), fixJobParams{RepoRoot: repo.Dir, Agent: ag}, "fix")
+	require.NoError(t, err)
+	assert.False(t, result.CommitCreated)
+}
+
 func TestFixJobDirectUnbornHead(t *testing.T) {
 	t.Run("agent creates first commit", func(t *testing.T) {
 		// A fresh repository has no commits (unborn HEAD).

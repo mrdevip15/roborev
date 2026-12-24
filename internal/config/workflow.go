@@ -173,10 +173,12 @@ func ReportsNoChanges(report string) bool {
 	return marked || IsMarkerOnlyOutput(report)
 }
 
+var fencedNoChanges = regexp.MustCompile("(?m)^[ \t]*```[^\n]*\n[ \t]*" + NoChangesMarker + "[ \t]*\r?\n[ \t]*```\\z")
+
 // CutNoChangesMarker removes a final NoChangesMarker line from report and
 // returns whether it found one.
 func CutNoChangesMarker(report string) (string, bool) {
-	report = strings.TrimSpace(report)
+	report = fencedNoChanges.ReplaceAllString(strings.TrimSpace(report), NoChangesMarker)
 	start := strings.LastIndexByte(report, '\n') + 1
 	if strings.Trim(StripTimestampPrefix(report[start:]), " \t.`*_") == NoChangesMarker {
 		return strings.TrimSpace(report[:start]), true
