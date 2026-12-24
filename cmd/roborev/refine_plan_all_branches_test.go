@@ -297,3 +297,24 @@ func TestRefineFindsFailureBehindPass(t *testing.T) {
 	require.NotNil(t, review)
 	assert.Equal(t, first, review.JobID)
 }
+
+func TestRefineListDetachedHistory(t *testing.T) {
+	repo := newPlanTestRepo(t, map[string]string{"f.txt": "x"})
+	repo.Run("branch", "-M", "main")
+	base := repo.HeadSHA()
+	repo.CheckoutNewBranch("topic")
+	head := repo.CommitFile("b", "b", "topic")
+	repo.Run("checkout", "--detach", head)
+	chdir(t, repo.Dir)
+	newMockDaemonBuilder(t).WithHandler("/api/jobs", func(w http.ResponseWriter, r *http.Request) {
+		writeJobs(w, []storage.ReviewJob{
+			{ID: 1, Branch: "main", GitRef: base, Status: storage.JobStatusDone, JobType: storage.JobTypeReview, Verdict: new("F")},
+			{ID: 2, Branch: "topic", GitRef: head, Status: storage.JobStatusDone, JobType: storage.JobTypeReview, Verdict: new("F")},
+		})
+	}).WithHandler("/api/review", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, findingsReview) }).Build()
+	cmd, out := newTestCmd(t)
+	cmd.SetContext(t.Context())
+	require.NoError(t, runRefineList(cmd, refineOptions{}))
+	assert.Contains(t, out.String(), "Job #2")
+	assert.NotContains(t, out.String(), "Job #1")
+}

@@ -1272,7 +1272,15 @@ func runRefineList(
 	} else if branch == "" {
 		branch = gitrepo.CurrentBranch(ctx, worktreeRoot)
 	}
-	failed, err := queryRefineBranchFailures(ctx, worktreeRoot, branch)
+	var failed []storage.ReviewJob
+	if branch == "" && !opts.allBranches {
+		failed, err = queryRefineFailures(ctx, worktreeRoot, "")
+		if err == nil {
+			failed = filterReachableJobs(ctx, worktreeRoot, "", failed)
+		}
+	} else {
+		failed, err = queryRefineBranchFailures(ctx, worktreeRoot, branch)
+	}
 	if err != nil {
 		return err
 	}
