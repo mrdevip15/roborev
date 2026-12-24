@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -855,16 +854,12 @@ func discoverOpenJobIDs(
 	ctx context.Context, roots currentRepoRoots, branch string,
 	allBranches, explicitBranch, newestFirst bool, seen map[int64]bool,
 ) ([]int64, int, error) {
-	// When the branch was auto-resolved (not passed via --branch), skip the
-	// API-level branch filter so jobs from merged branches are included.
-	// filterReachableJobs then uses commit-graph reachability for SHA/range
-	// refs; with --branch X it uses branch-field matching (cross-branch from
-	// a worktree). --all-branches skips only the branch filter.
+	// Filter locally so default-branch reviews always reach the HEAD check.
 	filterBranch := ""
 	if explicitBranch {
 		filterBranch = branch
 	}
-	jobs, err := queryOpenJobs(ctx, roots.mainRepoRoot, filterBranch)
+	jobs, err := queryOpenJobs(ctx, roots.mainRepoRoot, "")
 	if err != nil {
 		return nil, 0, err
 	}
@@ -880,7 +875,7 @@ func discoverOpenJobIDs(
 	for _, j := range jobs {
 		if j.Source == storage.JobSourceCIBranch {
 			if ancestry == nil {
-				ancestry, err = git.NewHeadAncestryMatcherCtx(ctx, roots.worktreeRoot, cmp.Or(filterBranch, "HEAD"))
+				ancestry, err = git.NewHeadAncestryMatcherCtx(ctx, roots.worktreeRoot, "HEAD")
 				if err != nil {
 					return nil, 0, err
 				}
@@ -1007,7 +1002,7 @@ func filterReachableJobs(
 	}
 	var filtered []storage.ReviewJob
 	for _, j := range jobs {
-		if branchMatch(matchBranch, j.Branch) {
+		if j.Source == storage.JobSourceCIBranch || branchMatch(matchBranch, j.Branch) {
 			filtered = append(filtered, j)
 			continue
 		}

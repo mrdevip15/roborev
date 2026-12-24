@@ -612,13 +612,11 @@ review itself is still stored.
 ### Fix default-branch reviews
 
 Check out the default branch, pull, and run `roborev fix`, or run
-`roborev refine --since <commit>` with a commit before the reviewed ones. From
-another branch, use `roborev fix --branch <default-branch>` or
-`roborev fix --all-branches`.
+`roborev refine --since <commit>` with a commit before the reviewed ones.
 
-`fix` includes a review only if the branch contains the reviewed commit: the one
-named by `--branch`, otherwise the one checked out. It prints how many it
-skipped. `roborev refine --all-branches` doesn't fix a branch whose only failed
+From another branch, run `roborev fix`. Your checkout must contain the reviewed
+commit, even with `--branch <default-branch>` or `--all-branches`.
+`fix` prints how many reviews it skipped. `roborev refine --all-branches` doesn't fix a branch whose only failed
 reviews are default-branch reviews.
 
 ## Keeping the Daemon Running

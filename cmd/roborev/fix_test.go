@@ -1514,22 +1514,6 @@ func TestRunFixOpen(t *testing.T) {
 		assert.NotContains(t, jobs.fetchedIDs(), int64(30), "passed review should not be fetched for fixing")
 	})
 
-	t.Run("passes branch filter to API", func(t *testing.T) {
-		var gotBranch string
-		_ = newMockDaemonBuilder(t).
-			WithHandler("/api/jobs", func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Query().Get("closed") == "false" {
-					gotBranch = r.URL.Query().Get("branch")
-				}
-				writeJobs(w, nil)
-			}).
-			Build()
-
-		_, err := runFixOpenIn(t, repo.Dir, "feature-branch", false, true, false, fixOptions{agentName: "test"})
-		require.NoError(t, err, "runFixOpen")
-		assert.Equal(t, "feature-branch", gotBranch)
-	})
-
 	t.Run("server error", func(t *testing.T) {
 		_ = newMockDaemonBuilder(t).
 			WithHandler("/api/jobs", func(w http.ResponseWriter, r *http.Request) {
@@ -1583,7 +1567,7 @@ func TestRunFixOpen(t *testing.T) {
 				{ID: 41, RepoPath: repo.Dir, Status: storage.JobStatusDone, Agent: "test", Branch: "wrong-branch", GitRef: "dirty", JobType: storage.JobTypeDirty, Verdict: &failVerdict},
 			}},
 			checkQuery: func(q neturl.Values) {
-				assert.Equal(t, "target-branch", q.Get("branch"))
+				assert.Empty(t, q.Get("branch"))
 			},
 		}
 
@@ -4839,7 +4823,7 @@ func TestFixDefaultBranchReviewRequiresLocalCommit(t *testing.T) {
 	assert.Equal(t, 1, skipped)
 }
 
-func TestFixExplicitBranchUsesNamedHistory(t *testing.T) {
+func TestFixExplicitBranchRequiresDefaultCommitInCheckout(t *testing.T) {
 	repo := createTestRepo(t, map[string]string{"f": "x"})
 	base := repo.HeadSHA()
 	repo.Run("branch", "-M", "main")
@@ -4848,9 +4832,10 @@ func TestFixExplicitBranchUsesNamedHistory(t *testing.T) {
 	job := storage.ReviewJob{ID: 1, Branch: "main", RepoPath: repo.Dir, Source: storage.JobSourceCIBranch, GitRef: base + ".." + head, JobType: storage.JobTypeRange, Verdict: new("F")}
 	jobs := &fixJobsAPI{pages: [][]storage.ReviewJob{{job}, {job}}}
 	newMockDaemonBuilder(t).WithHandler("/api/jobs", jobs.handle).Build()
-	ids, _, err := discoverOpenJobIDs(t.Context(), currentRepoRoots{worktreeRoot: repo.Dir, mainRepoRoot: repo.Dir}, "main", false, true, false, nil)
+	ids, skipped, err := discoverOpenJobIDs(t.Context(), currentRepoRoots{worktreeRoot: repo.Dir, mainRepoRoot: repo.Dir}, "main", false, true, false, nil)
 	require.NoError(t, err)
-	assert.Equal(t, []int64{1}, ids)
+	assert.Empty(t, ids)
+	assert.Equal(t, 1, skipped)
 	out, err := runFixOpenIn(t, repo.Dir, "", true, false, false, fixOptions{})
 	require.NoError(t, err)
 	assert.Contains(t, out, "Skipped 1 review(s) of default-branch commits that your branch doesn't contain.")
@@ -4876,4 +4861,24 @@ func TestFixBatchContinuesAfterMissingReview(t *testing.T) {
 	assert.Len(t, tester.Calls(), 1)
 	assert.Contains(t, out.String(), "Warning: skipping job 10:")
 	assert.Contains(t, out.String(), "Batch 2/2 (jobs 20)")
+}
+
+func TestFixTopicIncludesDefaultBranchHistory(t *testing.T) {
+	repo := createTestRepo(t, map[string]string{"f": "x"})
+	base := repo.HeadSHA()
+	head := repo.CommitFile("f", "y", "change")
+	repo.CheckoutNewBranch("topic")
+	job := storage.ReviewJob{ID: 1, Branch: "main", RepoPath: repo.Dir, Source: storage.JobSourceCIBranch, GitRef: base + ".." + head, JobType: storage.JobTypeRange, Verdict: new("F")}
+	newMockDaemonBuilder(t).WithHandler("/api/jobs", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("branch") == "topic" {
+			writeJobs(w, nil)
+			return
+		}
+		writeJobs(w, []storage.ReviewJob{job})
+	}).Build()
+	for _, explicit := range []bool{false, true} {
+		ids, _, err := discoverOpenJobIDs(t.Context(), currentRepoRoots{worktreeRoot: repo.Dir, mainRepoRoot: repo.Dir}, "topic", false, explicit, false, nil)
+		require.NoError(t, err)
+		assert.Equal(t, []int64{1}, ids)
+	}
 }
