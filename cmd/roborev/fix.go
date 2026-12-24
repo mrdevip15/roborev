@@ -867,7 +867,19 @@ func discoverOpenJobIDs(
 		return nil, err
 	}
 	var ids []int64
+	var ancestry *git.BranchLineageMatcher
 	for _, j := range jobs {
+		if j.Source == storage.JobSourceCIBranch {
+			if ancestry == nil {
+				ancestry, err = git.NewHeadAncestryMatcherCtx(ctx, roots.worktreeRoot, "HEAD")
+				if err != nil {
+					return nil, err
+				}
+			}
+			if !ancestry.Matches(j.GitRef) {
+				continue
+			}
+		}
 		if !seen[j.ID] {
 			ids = append(ids, j.ID)
 		}

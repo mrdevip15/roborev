@@ -4825,3 +4825,20 @@ func TestFixBatchSkipsReviewClosedDuringEarlierBatch(t *testing.T) {
 	assert.Contains(t, out.String(), "Skipping job 20 (review closed)")
 	assert.NotContains(t, out.String(), "Batch 2/2")
 }
+
+func TestFixDefaultBranchReviewRequiresLocalCommit(t *testing.T) {
+	repo := createTestRepo(t, map[string]string{"f": "x"})
+	base := repo.HeadSHA()
+	head := repo.CommitFile("f", "y", "change")
+	repo.CheckoutNewBranch("other")
+	later := repo.CommitFile("f", "z", "later")
+	repo.Run("checkout", "--detach", head)
+	jobs := &fixJobsAPI{pages: [][]storage.ReviewJob{{
+		{ID: 2, RepoPath: repo.Dir, Source: storage.JobSourceCIBranch, GitRef: head + ".." + later, JobType: storage.JobTypeRange, Verdict: new("F")},
+		{ID: 1, RepoPath: repo.Dir, Source: storage.JobSourceCIBranch, GitRef: base + ".." + head, JobType: storage.JobTypeRange, Verdict: new("F")},
+	}}}
+	newMockDaemonBuilder(t).WithHandler("/api/jobs", jobs.handle).Build()
+	ids, err := discoverOpenJobIDs(t.Context(), currentRepoRoots{worktreeRoot: repo.Dir, mainRepoRoot: repo.Dir}, "", true, false, false, nil)
+	require.NoError(t, err)
+	assert.Equal(t, []int64{1}, ids)
+}
