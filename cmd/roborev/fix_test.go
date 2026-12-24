@@ -926,13 +926,15 @@ func TestFixReviewOutcome(t *testing.T) {
 		{name: "bold", movement: "commit", report: "**NO_CHANGES_MADE**"},
 		{name: "italic", movement: "commit", report: "_NO_CHANGES_MADE_"},
 		{name: "period", movement: "commit", report: "NO_CHANGES_MADE."},
+		{name: "pending edits", movement: "pending", report: config.NoChangesMarker},
+		{name: "batch retry with guidelines", batch: true, guidelines: true, movement: "retry", report: config.NoChangesMarker},
 		{name: "retry concurrent commit", movement: "retry", report: config.NoChangesMarker},
 		{name: "batch concurrent commit", batch: true, movement: "commit", report: config.NoChangesMarker},
 		{name: "existing edits committed", movement: "dirty", report: config.NoChangesMarker},
 		{name: "batch existing edits committed", batch: true, movement: "dirty", report: config.NoChangesMarker},
 		{name: "checkout", movement: "checkout", report: "No edits."},
 		{name: "batch checkout", batch: true, movement: "checkout", report: "No edits."},
-		{name: "concurrent commit below threshold", movement: "commit", report: config.SeverityThresholdMarker, minSeverity: "high", close: true},
+		{name: "concurrent commit below threshold", movement: "commit", report: config.SeverityThresholdMarker, minSeverity: "high"},
 		{name: "enqueue rejected", enqueueStatus: http.StatusBadRequest},
 		{name: "enqueue rejected with hook", hook: true, enqueueStatus: http.StatusBadRequest},
 		{name: "batch enqueue rejected", batch: true, quiet: true, enqueueStatus: http.StatusBadRequest},
@@ -996,10 +998,15 @@ func TestFixReviewOutcome(t *testing.T) {
 				require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte(`fix_guidelines = "Verify before editing"`), 0o600))
 			}
 
+			calls := 0
 			fixAgent := &agent.FakeAgent{
 				NameStr: "test",
 				ReviewFn: func(_ context.Context, _, _, prompt string, _ io.Writer) (string, error) {
+					calls++
 					switch tc.movement {
+					case "pending":
+						repo.WriteFile("fix.txt", "pending")
+						repo.Run("commit", "--allow-empty", "-m", "unrelated")
 					case "checkout":
 						repo.Run("checkout", "existing")
 					case "retry":
@@ -1061,7 +1068,17 @@ func TestFixReviewOutcome(t *testing.T) {
 				}
 				return
 			}
-			assert.Contains(request.Comment, "No changes applied")
+			if tc.movement == "retry" || tc.movement == "pending" {
+				assert.Contains(request.Comment, "No commit created")
+				assert.Contains(output.String(), "Changes were made but not committed")
+				if tc.movement == "pending" {
+					assert.Equal(1, calls)
+				} else {
+					assert.Contains(request.Comment, "Edited fix.txt")
+				}
+			} else {
+				assert.Contains(request.Comment, "No changes applied")
+			}
 			assert.Contains(request.Comment, strings.TrimSpace(tc.report))
 			if tc.movement == "checkout" {
 				assert.NotContains(request.Comment, "HEAD moved")

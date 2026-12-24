@@ -251,10 +251,12 @@ func TestRunAnalyzeAndFix_Integration(t *testing.T) {
 				assert.Zero(t, state.Closes())
 				return
 			}
-			require.NoError(t, err)
 			if outcome == "retry other commit" {
+				require.ErrorContains(t, err, "review the uncommitted changes")
+				assert.Contains(t, comment, "Edited main.go")
 				require.Equal(t, 2, calls)
 			} else {
+				require.NoError(t, err)
 				require.Equal(t, 1, calls)
 			}
 			if outcome == "checkout" {

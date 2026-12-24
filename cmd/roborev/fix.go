@@ -484,6 +484,17 @@ func (refs fixRefs) detectNewCommit(ctx context.Context, root string) (string, e
 	return head, nil
 }
 
+func combinedFixReports(initial, retry string) string {
+	if strings.TrimSpace(retry) == "" {
+		return initial
+	}
+	if strings.TrimSpace(initial) == "" {
+		return retry
+	}
+	return "Initial fix report:\n" + strings.TrimSpace(initial) +
+		"\n\nCommit retry report:\n" + strings.TrimSpace(retry)
+}
+
 func otherCommitMessage(sha string) string {
 	return fmt.Sprintf("HEAD moved to %s while the fix agent ran, but the agent didn't make that commit.", gitrepo.ShortSHA(sha))
 }
@@ -561,11 +572,12 @@ func fixJobDirect(ctx context.Context, params fixJobParams, fixPrompt string) (*
 		if err != nil {
 			return nil, "", err
 		}
+		if sha != "" && sha != switchHead && config.ReportsNoChanges(report) {
+			otherCommit = sha
+			refs.head = sha
+			sha = ""
+		}
 		if sha != "" && sha != switchHead {
-			if config.ReportsNoChanges(report) {
-				otherCommit = sha
-				return nil, "", nil
-			}
 			if params.Enqueue != nil {
 				params.Enqueue(sha)
 			}
@@ -586,9 +598,6 @@ func fixJobDirect(ctx context.Context, params fixJobParams, fixPrompt string) (*
 	if err != nil {
 		return nil, err
 	}
-	if otherCommit != "" {
-		return &fixJobResult{NoChanges: true, OtherCommit: otherCommit, AgentOutput: agentOutput}, nil
-	}
 	if sha != "" {
 		return &fixJobResult{CommitCreated: true, NewCommitSHA: sha, AgentOutput: agentOutput}, nil
 	}
@@ -598,10 +607,10 @@ func fixJobDirect(ctx context.Context, params fixJobParams, fixPrompt string) (*
 		if err != nil {
 			return nil, fmt.Errorf("snapshot after fix: %w", err)
 		}
-		return &fixJobResult{AgentOutput: agentOutput, NoChanges: unchanged}, nil
+		return &fixJobResult{AgentOutput: agentOutput, NoChanges: unchanged, OtherCommit: otherCommit}, nil
 	}
 	changed := agentChangedFiles(before, after)
-	if refs.head == "" || len(changed) == 0 {
+	if otherCommit != "" || refs.head == "" || len(changed) == 0 {
 		return uncommittedResult()
 	}
 
@@ -622,14 +631,7 @@ func fixJobDirect(ctx context.Context, params fixJobParams, fixPrompt string) (*
 	}
 	commitPrompt := buildGenericCommitPromptWithMetadata(params.Metadata, params.FixGuidelines, formatCommitScope(before, changed))
 	retryOutput, retryErr := run(retryAgent, commitGoalObjective, commitPrompt)
-	if retryReport := strings.TrimSpace(retryOutput); retryReport != "" {
-		if initialReport := strings.TrimSpace(agentOutput); initialReport != "" {
-			agentOutput = "Initial fix report:\n" + initialReport +
-				"\n\nCommit retry report:\n" + retryReport
-		} else {
-			agentOutput = retryOutput
-		}
-	}
+	agentOutput = combinedFixReports(agentOutput, retryOutput)
 	if retryErr != nil {
 		// Classify the retry error so quota/session limits abort
 		// instead of being demoted to a warning — otherwise the fix
@@ -650,9 +652,6 @@ func fixJobDirect(ctx context.Context, params fixJobParams, fixPrompt string) (*
 	after, sha, err = snapshotAfter(retryOutput)
 	if err != nil {
 		return nil, err
-	}
-	if otherCommit != "" {
-		return &fixJobResult{NoChanges: true, OtherCommit: otherCommit, AgentOutput: agentOutput}, nil
 	}
 	if sha != "" {
 		return &fixJobResult{CommitCreated: true, NewCommitSHA: sha, AgentOutput: agentOutput}, nil
@@ -1630,11 +1629,11 @@ func runFixStep(
 			cmd.Println("\nChanges committed successfully.")
 		} else if result.NoChanges {
 			cmd.Println("\nNo changes were made by the fix agent.")
-			if result.OtherCommit != "" {
-				cmd.Println(otherCommitMessage(result.OtherCommit))
-			}
 		} else {
 			warnUncommittedFixChanges(ctx, p.RepoRoot, "\nWarning: Changes were made but not committed. Please review and commit manually.", cmd.OutOrStderr())
+		}
+		if result.OtherCommit != "" {
+			cmd.Println(otherCommitMessage(result.OtherCommit))
 		}
 	}
 
@@ -2245,11 +2244,13 @@ func buildGenericCommitPromptWithMetadata(metadata config.FixCommitMetadata, fix
 // keptState returns "" if the run should close job. Otherwise it returns the
 // state the job keeps.
 func (r *fixJobResult) keptState(minSev string, job *storage.ReviewJob) string {
-	if !r.NoChanges && !r.EnqueueFailed {
-		return ""
-	}
-	if r.NoChanges && config.SeverityInstruction(minSev) != "" && config.IsMarkerOnlyOutput(r.AgentOutput) {
-		return ""
+	if r.OtherCommit == "" {
+		if !r.NoChanges && !r.EnqueueFailed {
+			return ""
+		}
+		if r.NoChanges && config.SeverityInstruction(minSev) != "" && config.IsMarkerOnlyOutput(r.AgentOutput) {
+			return ""
+		}
 	}
 	if job.Closed != nil && *job.Closed {
 		return "closed"
@@ -2260,7 +2261,7 @@ func (r *fixJobResult) keptState(minSev string, job *storage.ReviewJob) string {
 func buildFixOutcomeResponse(
 	result *fixJobResult, commandLabel, fixGuidelines string,
 ) string {
-	includeReport := result.NoChanges || strings.TrimSpace(fixGuidelines) != ""
+	includeReport := result.NoChanges || result.OtherCommit != "" || strings.TrimSpace(fixGuidelines) != ""
 	status := "Fix applied"
 	if includeReport {
 		switch {
@@ -2291,7 +2292,7 @@ func buildFixOutcomeResponse(
 func buildBatchFixOutcomeResponse(
 	result *fixJobResult, commandLabel, fixGuidelines string,
 ) string {
-	if result.NoChanges || strings.TrimSpace(fixGuidelines) == "" {
+	if result.NoChanges || result.OtherCommit != "" || strings.TrimSpace(fixGuidelines) == "" {
 		return buildFixOutcomeResponse(result, commandLabel, fixGuidelines)
 	}
 

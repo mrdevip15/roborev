@@ -671,46 +671,58 @@ func runAnalyzeAndFix(cmd *cobra.Command, ep daemon.DaemonEndpoint, repoRoot str
 		return fmt.Errorf("fix agent failed: %w", err)
 	}
 
-	headAfter, err := refs.detectNewCommit(ctx, repoRoot)
+	var otherCommit string
+	checkCommit := func(output string) (string, error) {
+		sha, err := refs.detectNewCommit(ctx, repoRoot)
+		if err != nil || sha == "" || !config.ReportsNoChanges(output) {
+			return sha, err
+		}
+		otherCommit = sha
+		result := &fixJobResult{OtherCommit: sha, AgentOutput: report}
+		response := buildFixOutcomeResponse(result, "roborev analyze --fix", "")
+		if err := addJobResponse(ctx, ep.BaseURL(), jobID, "roborev-fix", response); err != nil {
+			cmd.Printf("Warning: could not save fix report: %v\n", err)
+		}
+		if !opts.quiet {
+			cmd.Println(otherCommitMessage(sha))
+		}
+		return "", nil
+	}
+	headAfter, err := checkCommit(report)
 	if err != nil {
 		return err
 	}
-	commitCreated := headAfter != ""
 	var after map[string]string
 	var snapshotErr error
-	// If no commit was created, check for uncommitted changes and retry with commit instructions
-	if !commitCreated {
+	if headAfter == "" {
 		after, snapshotErr = git.SnapshotDirtyFiles(ctx, repoRoot)
-		if changed := agentChangedFiles(before, after); snapshotErr == nil && len(changed) > 0 {
+		changed := agentChangedFiles(before, after)
+		if snapshotErr == nil && len(changed) > 0 && otherCommit == "" {
 			if !opts.quiet {
 				cmd.Println("\nNo commit was created. Re-running agent with commit instructions...")
 				cmd.Println()
 			}
-
 			commitPrompt := buildCommitPromptWithMetadata(analysisType, metadata, formatCommitScope(before, changed))
-			report, err = runFixAgent(cmd, repoRoot, fixAgentName, fixModel, opts.reasoning, commitPrompt, opts.quiet)
-			if err != nil {
-				if !opts.quiet {
-					cmd.Printf("\nWarning: commit agent failed: %v\n", err)
-				}
+			retry, retryErr := runFixAgent(cmd, repoRoot, fixAgentName, fixModel, opts.reasoning, commitPrompt, opts.quiet)
+			if retryErr != nil && !opts.quiet {
+				cmd.Printf("\nWarning: commit agent failed: %v\n", retryErr)
 			}
-
-			// Check again if commit was created
-			headAfter, err = refs.detectNewCommit(ctx, repoRoot)
+			report = combinedFixReports(report, retry)
+			headAfter, err = checkCommit(retry)
 			if err != nil {
 				return err
 			}
-			if headAfter != "" {
-				commitCreated = true
-			} else {
+			if headAfter == "" {
 				after, snapshotErr = git.SnapshotDirtyFiles(ctx, repoRoot)
-				if snapshotErr == nil && len(agentChangedFiles(before, after)) > 0 {
-					return fmt.Errorf("no fix commit was created; review the uncommitted changes (analysis job %d stays open)", jobID)
-				}
+				changed = agentChangedFiles(before, after)
 			}
+		}
+		if headAfter == "" && snapshotErr == nil && len(changed) > 0 {
+			return fmt.Errorf("no fix commit was created; review the uncommitted changes (analysis job %d stays open)", jobID)
 		}
 	}
 
+	commitCreated := headAfter != ""
 	var unchanged bool
 	if !commitCreated && snapshotErr == nil {
 		unchanged, snapshotErr = git.DirtyFilesUnchanged(ctx, repoRoot, before, after)
@@ -718,19 +730,10 @@ func runAnalyzeAndFix(cmd *cobra.Command, ep daemon.DaemonEndpoint, repoRoot str
 	if snapshotErr != nil {
 		return fmt.Errorf("snapshot after fix: %w (analysis job %d stays open)", snapshotErr, jobID)
 	}
-	if unchanged || (commitCreated && config.ReportsNoChanges(report)) {
-		sha := headAfter
-		if sha != "" {
-			result := &fixJobResult{NoChanges: true, OtherCommit: sha, AgentOutput: report}
-			response := buildFixOutcomeResponse(result, "roborev analyze --fix", "")
-			if err := addJobResponse(ctx, ep.BaseURL(), jobID, "roborev-fix", response); err != nil {
-				cmd.Printf("Warning: could not save fix report: %v\n", err)
-			}
-		}
+	if unchanged || otherCommit != "" {
 		if !opts.quiet {
-			cmd.Println("\nNo changes were made by the fix agent.")
-			if sha != "" {
-				cmd.Println(otherCommitMessage(sha))
+			if unchanged {
+				cmd.Println("\nNo changes were made by the fix agent.")
 			}
 			cmd.Printf("Analysis job %d left open\n", jobID)
 		}

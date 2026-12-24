@@ -166,15 +166,10 @@ const SeverityThresholdMarker = "SEVERITY_THRESHOLD_MET"
 const NoChangesMarker = "NO_CHANGES_MADE"
 const NoChangesInstruction = "If you edited no files and made no commit, end your report with a line containing only " + NoChangesMarker + ". If other instructions tell you to output only a severity marker, output that marker alone.\n"
 
-func trimMarkerPeriod(s string) string {
-	return strings.TrimSpace(strings.TrimSuffix(s, "."))
-}
-
 func ReportsNoChanges(report string) bool {
 	report = strings.TrimSpace(report)
-	const decoration = " \t`*_"
-	line := strings.Trim(report[strings.LastIndexByte(report, '\n')+1:], decoration)
-	return strings.Trim(trimMarkerPeriod(line), decoration) == NoChangesMarker || IsMarkerOnlyOutput(report)
+	line := report[strings.LastIndexByte(report, '\n')+1:]
+	return strings.Trim(line, " \t.`*_") == NoChangesMarker || IsMarkerOnlyOutput(report)
 }
 
 // timestampPrefix matches a bracketed time or date-time at the start of a
@@ -249,7 +244,7 @@ func IsMarkerOnlyOutput(output string) bool {
 	}
 
 	// Strip a trailing period.
-	s = trimMarkerPeriod(s)
+	s = strings.TrimSpace(strings.TrimSuffix(s, "."))
 
 	// Collapse any internal whitespace models might inject
 	sNoSpace := strings.ReplaceAll(s, " ", "")
