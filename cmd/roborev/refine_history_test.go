@@ -123,6 +123,19 @@ func newRefineHistoryDaemon(t *testing.T, initial string) *refineHistoryDaemon {
 			}
 			ref := r.URL.Query().Get("git_ref")
 			status := r.URL.Query().Get("status")
+			if r.URL.Query().Get("closed") == "false" && status == "done" {
+				var matches []storage.ReviewJob
+				for _, job := range jobs {
+					if job.GitRef == ref && job.Status == storage.JobStatusDone && !d.reviews[job.ID].Closed {
+						matches = append(matches, job)
+					}
+				}
+				if ref == d.pendingFixReviewRef && len(matches) == 0 {
+					d.pendingFixReviewMissed = true
+				}
+				writeJobs(w, matches)
+				return
+			}
 			if d.completePendingFixReviewOnLookup && d.pendingFixReviewMissed && d.pendingFixReviewJobID > 0 && ref == d.pendingFixReviewRef && status == "" {
 				job := jobs[d.pendingFixReviewJobID]
 				job.Status = storage.JobStatusDone

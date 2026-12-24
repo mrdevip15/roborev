@@ -1544,37 +1544,29 @@ func resolveAllowUnsafeAgents(flag bool, flagChanged bool, cfg *config.Config) b
 func findFailedReviewForBranch(ctx context.Context, client daemon.Client, repoPath string, commits []string, skip map[int64]bool) (*storage.Review, error) {
 	// Iterate oldest to newest (commits are in chronological order)
 	for _, sha := range commits {
-		review, err := client.GetReviewBySHA(ctx, repoPath, sha)
+		reviews, err := client.OpenReviewsBySHA(ctx, repoPath, sha)
 		if err != nil {
 			return nil, fmt.Errorf("fetching review for %s: %w", gitrepo.ShortSHA(sha), err)
 		}
-		if review == nil {
-			continue
-		}
+		for _, review := range reviews {
+			// Skip reviews we've given up on this run
+			if skip[review.ID] {
+				continue
+			}
 
-		// Skip already closed reviews
-		if review.Closed {
-			continue
-		}
+			verdict := review.Verdict()
+			if verdict == "F" {
+				return review, nil
+			}
 
-		// Skip reviews we've given up on this run
-		if skip[review.ID] {
-			continue
-		}
-
-		verdict := review.Verdict()
-		if verdict == "F" {
-			return review, nil
-		}
-
-		// Close passing reviews so they don't need to be checked again
-		if verdict == "P" {
-			if err := client.MarkReviewClosed(ctx, review.JobID); err != nil {
-				return nil, fmt.Errorf("closing review (job %d): %w", review.JobID, err)
+			// Close passing reviews so they don't need to be checked again
+			if verdict == "P" {
+				if err := client.MarkReviewClosed(ctx, review.JobID); err != nil {
+					return nil, fmt.Errorf("closing review (job %d): %w", review.JobID, err)
+				}
 			}
 		}
 	}
-
 	return nil, nil
 }
 

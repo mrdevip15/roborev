@@ -30,6 +30,8 @@ type Client interface {
 	// GetReviewBySHA retrieves a review by commit SHA
 	GetReviewBySHA(ctx context.Context, repoPath, sha string) (*storage.Review, error)
 
+	OpenReviewsBySHA(ctx context.Context, repoPath, sha string) ([]*storage.Review, error)
+
 	// GetReviewByJobID retrieves a review by job ID
 	GetReviewByJobID(ctx context.Context, jobID int64) (*storage.Review, error)
 
@@ -224,6 +226,43 @@ func (c *HTTPClient) reviewRoot(ctx context.Context, repoPath string) string {
 func (c *HTTPClient) GetReviewBySHA(ctx context.Context, repoPath, sha string) (*storage.Review, error) {
 	repoPath = c.reviewRoot(ctx, repoPath)
 	return c.getReview(ctx, &generated.GetReviewQuery{Sha: &sha, Repo: &repoPath})
+}
+
+// OpenReviewsBySHA returns canonical reviews across checkouts sharing this history.
+func (c *HTTPClient) OpenReviewsBySHA(ctx context.Context, repoPath, sha string) ([]*storage.Review, error) {
+	query := &generated.ListJobsQuery{
+		Repo: []string{c.reviewRoot(ctx, repoPath)}, SharedHistory: new(true), GitRef: &sha,
+		Status: new("done"), Closed: new(generated.ListJobsQueryClosedFalse), Limit: new(int64(0)),
+		OmitStats: new(generated.ListJobsQueryOmitStatsTrue), OmitPrompt: new(generated.ListJobsQueryOmitPromptTrue),
+	}
+	resp, err := c.apiClient().ListJobsRaw(ctx, &generated.ListJobsRequestOptions{Query: query})
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, &StatusError{Code: resp.StatusCode, Message: fmt.Sprintf("server returned %s", resp.Status)}
+	}
+	var result struct {
+		Jobs []storage.ReviewJob `json:"jobs"`
+	}
+	if err := json.UnmarshalRead(resp.Body, &result); err != nil {
+		return nil, err
+	}
+	var reviews []*storage.Review
+	for _, job := range result.Jobs {
+		if !job.IsReadableReview() || job.IsGoalReviewJob() || job.PanelRole == storage.PanelRoleMember {
+			continue
+		}
+		review, err := c.GetReviewByJobID(ctx, job.ID)
+		if err != nil {
+			return nil, err
+		}
+		if review != nil && !review.Closed {
+			reviews = append(reviews, review)
+		}
+	}
+	return reviews, nil
 }
 
 func (c *HTTPClient) GetReviewByJobID(ctx context.Context, jobID int64) (*storage.Review, error) {

@@ -269,3 +269,31 @@ func TestRefineReusesOpenRangeFailureAcrossClones(t *testing.T) {
 		})
 	}
 }
+
+func TestRefineFindsFailureBehindPass(t *testing.T) {
+	repo := createTestRepo(t, map[string]string{"f.txt": "x"})
+	sha := repo.HeadSHA()
+	db := testutil.OpenTestDB(t)
+	owner, err := db.GetOrCreateRepo(repo.Dir, "", "")
+	require.NoError(t, err)
+	var first int64
+	for i, output := range []string{"High: missing cancellation check", "No issues found."} {
+		job, err := db.EnqueueJob(storage.EnqueueOpts{RepoID: owner.ID, GitRef: sha, JobType: storage.JobTypeReview, Agent: "test"})
+		require.NoError(t, err)
+		if i == 0 {
+			first = job.ID
+		}
+		_, err = db.ClaimJob("worker")
+		require.NoError(t, err)
+		require.NoError(t, testutil.CompleteReviewFixture(db, job.ID, "worker", "", output))
+	}
+	server := daemon.NewServer(db, config.DefaultConfig(), "")
+	t.Cleanup(func() { _ = server.Close() })
+	daemonFromHandler(t, server.Handler())
+	client, err := daemon.NewHTTPClientFromRuntime(t.Context())
+	require.NoError(t, err)
+	review, err := findFailedReviewForBranch(t.Context(), client, repo.Dir, []string{sha}, nil)
+	require.NoError(t, err)
+	require.NotNil(t, review)
+	assert.Equal(t, first, review.JobID)
+}

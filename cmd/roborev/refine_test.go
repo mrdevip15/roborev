@@ -72,6 +72,14 @@ func (m *mockDaemonClient) GetReviewBySHA(_ context.Context, _ string, sha strin
 	return review, nil
 }
 
+func (m *mockDaemonClient) OpenReviewsBySHA(ctx context.Context, repoPath, sha string) ([]*storage.Review, error) {
+	review, err := m.GetReviewBySHA(ctx, repoPath, sha)
+	if err != nil || review == nil || review.Closed {
+		return nil, err
+	}
+	return []*storage.Review{review}, nil
+}
+
 func (m *mockDaemonClient) GetReviewByJobID(_ context.Context, jobID int64) (*storage.Review, error) {
 	job, ok := m.jobs[jobID]
 	if !ok {
